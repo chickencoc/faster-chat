@@ -25,7 +25,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { toast, Toaster } from "sonner";
+import { toast } from "sonner";
 import InputArea from "./InputArea";
 import EffortSelector from "./EffortSelector";
 import MessageList from "./MessageList";
@@ -123,6 +123,7 @@ const ChatInterface = ({ chatId, chat }) => {
     }
   };
   const scrollContainerRef = useRef(null);
+  const composerRef = useRef(null);
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
 
   const {
@@ -234,10 +235,31 @@ const ChatInterface = ({ chatId, chat }) => {
     scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
   }, [messages.length, autoScroll]);
 
+  useLayoutEffect(() => {
+    const composer = composerRef.current;
+    const root = document.documentElement;
+    function positionToast() {
+      const { top, left, width } = composer.getBoundingClientRect();
+      root.style.setProperty("--chat-toast-bottom", `${window.innerHeight - top + 10}px`);
+      root.style.setProperty("--chat-toast-center", `${left + width / 2}px`);
+    }
+
+    positionToast();
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(positionToast);
+    observer?.observe(composer);
+    observer?.observe(composer.parentElement);
+    window.addEventListener("resize", positionToast);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", positionToast);
+      root.style.removeProperty("--chat-toast-bottom");
+      root.style.removeProperty("--chat-toast-center");
+    };
+  }, []);
+
   return (
     <div className="bg-theme-canvas relative z-0 flex h-full flex-1 flex-col">
-      <Toaster position="top-center" theme="dark" richColors expand visibleToasts={3} />
-
       <div className="relative flex-1">
         <div className="bg-theme-canvas sticky top-0 z-10 flex items-center justify-between px-8 py-3 md:py-4">
           <div className="flex items-center gap-3">
@@ -273,7 +295,7 @@ const ChatInterface = ({ chatId, chat }) => {
         <div className="from-theme-canvas via-theme-canvas/80 pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t to-transparent" />
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 p-6">
-          <div className="pointer-events-auto relative mx-auto max-w-4xl">
+          <div ref={composerRef} className="pointer-events-auto relative mx-auto max-w-4xl">
             <ErrorBanner
               message={chatError?.message || chatError}
               onDismiss={clearError}

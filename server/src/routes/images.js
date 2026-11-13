@@ -71,6 +71,7 @@ function resolveVisionModel(modelId) {
 
 imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN), async (c) => {
   const user = c.get("user");
+  const requestedAt = Date.now();
   const body = await c.req.json();
   const {
     prompt,
@@ -182,22 +183,25 @@ imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN)
   }
 
   const trimmedPrompt = prompt.trim();
+  if (providerName === "openai") {
+    dbUtils.recordOpenAIChatRequest(user.id, modelIdentifier, requestedAt);
+  }
   const tasks = Array.from({ length: numImages }, (_, index) => async () => {
+    let image;
     try {
-      return {
-        index,
-        image: await generateImageForProvider(providerName, apiKey, {
-          prompt: trimmedPrompt,
-          aspectRatio,
-          model: modelIdentifier,
-          baseUrl,
-          references,
-          complexity,
-        }),
-      };
+      image = await generateImageForProvider(providerName, apiKey, {
+        prompt: trimmedPrompt,
+        aspectRatio,
+        model: modelIdentifier,
+        baseUrl,
+        references,
+        complexity,
+      });
     } catch (error) {
       return { index, error: normalizeProviderError(error) };
     }
+    if (providerName === "openai") dbUtils.addOpenAIUsage(user.id, modelIdentifier, image.usage);
+    return { index, image };
   });
 
   const results = await runWithConcurrency(tasks, MAX_CONCURRENT_GENERATIONS);

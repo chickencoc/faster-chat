@@ -12,6 +12,7 @@ import { createModelUtils } from "./db/models.js";
 import { migrations } from "./db/migrations/index.js";
 import { createProviderUtils } from "./db/providers.js";
 import { createSettingUtils } from "./db/settings.js";
+import { createUsageUtils } from "./db/usage.js";
 import { createUserUtils } from "./db/users.js";
 
 config();
@@ -83,7 +84,8 @@ Object.assign(
   createSettingUtils({ db, encryptApiKey, decryptApiKey }),
   createAuditUtils({ db }),
   createMemoryUtils({ db }),
-  createInviteUtils({ db })
+  createInviteUtils({ db }),
+  createUsageUtils({ db })
 );
 
 dbUtils.cleanExpiredSessions();

@@ -6,12 +6,14 @@ import { LayoutGrid } from "lucide-preact";
 
 // Lazy load admin tab components for better code splitting
 const UsersTab = lazy(() => import("@/components/admin/UsersTab"));
+const UsageTab = lazy(() => import("@/components/admin/UsageTab"));
 const ModelsTab = lazy(() => import("@/components/admin/ModelsTab"));
 const ConnectionsTab = lazy(() => import("@/components/admin/ConnectionsTab"));
 const CustomizeTab = lazy(() => import("@/components/admin/CustomizeTab"));
 
 const tabs = [
   { id: "users", label: "Users" },
+  { id: "usage", label: "Usage" },
   { id: "customize", label: "Customize" },
   { id: "models", label: "Models" },
   { id: "connections", label: "Connections" },
@@ -56,7 +58,7 @@ const Admin = () => {
             <LayoutGrid size={16} />
             <span>Return to chat</span>
           </button>
-          <nav className="flex space-x-8">
+          <nav className="flex gap-4 overflow-x-auto md:gap-8">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -82,6 +84,7 @@ const Admin = () => {
             </div>
           }>
           {activeTab === "users" && <UsersTab />}
+          {activeTab === "usage" && <UsageTab />}
           {activeTab === "customize" && <CustomizeTab />}
           {activeTab === "models" && <ModelsTab />}
           {activeTab === "connections" && <ConnectionsTab />}

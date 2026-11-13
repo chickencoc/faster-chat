@@ -5,6 +5,10 @@ export const adminClient = {
     return apiFetch("/api/admin/users");
   },
 
+  async getUsage() {
+    return apiFetch("/api/admin/usage");
+  },
+
   async createUser(username, password, role = "member") {
     return apiFetch("/api/admin/users", {
       method: "POST",

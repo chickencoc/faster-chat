@@ -91,7 +91,17 @@ async function generateWithOpenAI(apiKey, options) {
   }
 
   const buffer = Buffer.from(base64Data, "base64");
-  return { buffer, mimeType: "image/png" };
+  return {
+    buffer,
+    mimeType: "image/png",
+    ...(data.usage && {
+      usage: {
+        inputTokens: data.usage.input_tokens,
+        outputTokens: data.usage.output_tokens,
+        totalTokens: data.usage.total_tokens,
+      },
+    }),
+  };
 }
 
 async function generateWithOpenAICompatible(apiKey, options) {

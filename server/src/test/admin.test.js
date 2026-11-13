@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll } from "bun:test";
+import { Database } from "bun:sqlite";
 import {
   createTestApp,
   resetDatabase,
@@ -6,7 +7,42 @@ import {
   seedMemberUser,
   makeRequest,
   getAuthCookie,
+  db,
 } from "./helpers.js";
+import { dbUtils } from "../lib/db.js";
+import { migration as initialSchema } from "../lib/db/migrations/001_initial_schema.js";
+import { migration as openAIModelUsage } from "../lib/db/migrations/015_openai_model_usage.js";
+
+test("usage migration backfills OpenAI messages and skips malformed metadata", () => {
+  using database = new Database(":memory:");
+  initialSchema.up(database);
+  database.exec(`
+    INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'member', 'hash', 100);
+    INSERT INTO providers (id, name, display_name, provider_type, created_at, updated_at)
+      VALUES (1, 'openai', 'OpenAI', 'official', 100, 100), (2, 'local', 'Local', 'local', 100, 100);
+    INSERT INTO models (provider_id, model_id, display_name, created_at, updated_at)
+      VALUES (1, 'gpt-test', 'GPT', 100, 100), (2, 'local-test', 'Local', 100, 100);
+    INSERT INTO chats (id, user_id, created_at, updated_at) VALUES ('c', 1, 100, 500);
+    INSERT INTO messages (id, chat_id, user_id, role, content, model, metadata, created_at) VALUES
+      ('u', 'c', 1, 'user', 'hello', 'gpt-test', NULL, 200),
+      ('a', 'c', 1, 'assistant', 'hello', 'gpt-test', '{"stats":{"inputTokens":70,"outputTokens":30}}', 300),
+      ('b', 'c', 1, 'assistant', 'hello', 'gpt-test', 'malformed', 400),
+      ('l', 'c', 1, 'assistant', 'hello', 'local-test', '{"stats":{"inputTokens":100}}', 500);
+  `);
+
+  openAIModelUsage.up(database);
+
+  expect(database.query("SELECT * FROM openai_model_usage").all()).toEqual([
+    {
+      user_id: 1,
+      model_id: "gpt-test",
+      last_requested_at: 200,
+      input_tokens: 70,
+      output_tokens: 30,
+      total_tokens: 100,
+    },
+  ]);
+});
 
 describe("admin routes", () => {
   let app, adminCookie, memberCookie, adminUser, memberUser;
@@ -138,6 +174,53 @@ describe("admin routes", () => {
 
       expect(second).toBeGreaterThan(first);
     });
+  });
+
+  test("GET /api/admin/usage restricts access and reports OpenAI token totals by user", async () => {
+    const getUsage = (cookie) => makeRequest(app, "GET", "/api/admin/usage", { cookie });
+    expect((await getUsage()).status).toBe(401);
+    expect((await getUsage(memberCookie)).status).toBe(403);
+
+    const openAI = dbUtils.createProvider("openai", "OpenAI", "official", null, null, null, null);
+    const pricedModel = dbUtils.createModel(openAI, "gpt-priced", "Priced");
+    dbUtils.setModelMetadata(pricedModel, { inputPrice: 2, outputPrice: 8 });
+    dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-priced", 2000);
+    dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-priced", 1000);
+    dbUtils.addOpenAIUsage(memberUser.id, "gpt-priced", { inputTokens: 800, outputTokens: 200 });
+    dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-unpriced", 3000);
+    dbUtils.addOpenAIUsage(memberUser.id, "gpt-unpriced", { inputTokens: 250, outputTokens: 50 });
+    dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-in-flight", 4000);
+
+    const { users } = await (await getUsage(adminCookie)).json();
+    expect(users.find((user) => user.id === adminUser.id)).toMatchObject({
+      lastChatAt: null,
+      totalTokens: 0,
+      models: [],
+    });
+    const member = users.find((user) => user.id === memberUser.id);
+    expect(member.lastChatAt).toBe(4000);
+    expect(member.totalTokens).toBe(1300);
+    expect(member.models).toEqual([
+      {
+        model: "gpt-priced",
+        inputTokens: 800,
+        outputTokens: 200,
+        totalTokens: 1000,
+        estimatedCost: 0.0032,
+      },
+      {
+        model: "gpt-unpriced",
+        inputTokens: 250,
+        outputTokens: 50,
+        totalTokens: 300,
+        estimatedCost: null,
+      },
+    ]);
+    expect(
+      db
+        .query("SELECT last_requested_at FROM openai_model_usage WHERE model_id = ?")
+        .get("gpt-priced").last_requested_at
+    ).toBe(2000);
   });
 
   describe("POST /api/admin/users", () => {

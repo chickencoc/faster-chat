@@ -251,7 +251,11 @@ describe("batch generation", () => {
     let calls = 0;
     generateImageForProviderImpl = async () => {
       if (calls++ === 1) throw new Error("provider rate limit reached");
-      return { buffer: Buffer.from("image"), mimeType: "image/png" };
+      return {
+        buffer: Buffer.from("image"),
+        mimeType: "image/png",
+        usage: { inputTokens: 35, outputTokens: 65, totalTokens: 100 },
+      };
     };
 
     const res = await generate({ prompt: "a cube", numImages: 2 });
@@ -261,6 +265,11 @@ describe("batch generation", () => {
     expect(body.images).toHaveLength(1);
     expect(body.failures).toEqual([
       { index: 1, error: "Rate limit exceeded. Please try again later." },
+    ]);
+    const usage = await makeRequest(app, "GET", "/api/admin/usage", { cookie: adminCookie });
+    const { users } = await usage.json();
+    expect(users[0].models).toMatchObject([
+      { model: "gpt-image-2.6-flare", inputTokens: 35, outputTokens: 65, totalTokens: 100 },
     ]);
   });
 

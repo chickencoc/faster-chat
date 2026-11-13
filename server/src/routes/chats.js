@@ -435,6 +435,7 @@ chatsRouter.post(
   async (c) => {
     const user = c.get("user");
     const chatId = c.req.param("chatId");
+    const requestedAt = Date.now();
     let generation;
     let handedOff = false;
     try {
@@ -601,6 +602,8 @@ chatsRouter.post(
         generation.controller.signal,
         AbortSignal.timeout(MAX_GENERATION_DURATION_MS),
       ]);
+      const trackUsage = modelRecord.provider_name === "openai";
+      if (trackUsage) dbUtils.recordOpenAIChatRequest(user.id, modelId, requestedAt);
       const stream = streamText({
         model: memoryModel,
         abortSignal,
@@ -616,6 +619,9 @@ chatsRouter.post(
             },
           }),
         },
+        ...(trackUsage && {
+          onStepFinish: ({ usage }) => dbUtils.addOpenAIUsage(user.id, modelId, usage),
+        }),
         onFinish: async ({ text }) => {
           const canExtractMemories = isMemoryEnabledForRequest({
             dbUtils,

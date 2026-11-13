@@ -116,6 +116,7 @@ const adminRoute = createRoute({
   validateSearch: (search) => ({
     tab:
       search?.tab === "users" ||
+      search?.tab === "usage" ||
       search?.tab === "models" ||
       search?.tab === "connections" ||
       search?.tab === "customize"

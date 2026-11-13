@@ -32,6 +32,11 @@ adminRouter.get("/users", async (c) => {
   return c.json({ users });
 });
 
+adminRouter.get("/usage", (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json({ users: dbUtils.getOpenAIUsageByUser() });
+});
+
 adminRouter.post("/users", async (c) => {
   const currentUser = c.get("user");
   const body = await c.req.json();

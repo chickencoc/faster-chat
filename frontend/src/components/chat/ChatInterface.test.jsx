@@ -166,6 +166,25 @@ describe("ChatInterface image generation", () => {
     expect(chatOptions.model).toBe("gpt-default");
   });
 
+  test("anchors the toast above the composer and clears the offset on unmount", () => {
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    bounds.mockReturnValue({ top: 620, left: 300, width: 600 });
+    const root = document.documentElement.style;
+    const { unmount } = render(<ChatInterface chatId="new-chat" />);
+    try {
+      expect(root.getPropertyValue("--chat-toast-bottom")).toBe(`${window.innerHeight - 610}px`);
+      expect(root.getPropertyValue("--chat-toast-center")).toBe("600px");
+      bounds.mockReturnValue({ top: 540, left: 150, width: 600 });
+      window.dispatchEvent(new Event("resize"));
+      expect(root.getPropertyValue("--chat-toast-bottom")).toBe(`${window.innerHeight - 530}px`);
+      expect(root.getPropertyValue("--chat-toast-center")).toBe("450px");
+    } finally {
+      unmount();
+      bounds.mockRestore();
+    }
+    expect(root.getPropertyValue("--chat-toast-bottom")).toBe("");
+  });
+
   test("uses the current user's last model ahead of the administrator default", () => {
     textModels.push({ model_id: "claude", is_default: false });
     lastUsedModels = { 7: { text: "claude" }, 8: { text: "gpt-default" } };

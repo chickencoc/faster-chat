@@ -104,7 +104,10 @@ describe("generateImageForProvider", () => {
     const b64Response = { data: [{ b64_json: Buffer.from("img").toString("base64") }] };
 
     test("defaults to GPT Image 2.6 Flare and generates a widescreen PNG", async () => {
-      const calls = stubFetch(200, b64Response);
+      const calls = stubFetch(200, {
+        ...b64Response,
+        usage: { input_tokens: 10, output_tokens: 70, total_tokens: 80 },
+      });
 
       const result = await generateImageForProvider("openai", "key", {
         prompt: "a cube",
@@ -121,6 +124,7 @@ describe("generateImageForProvider", () => {
       });
       expect(result.buffer.toString()).toBe("img");
       expect(result.mimeType).toBe("image/png");
+      expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 70, totalTokens: 80 });
     });
 
     test("gpt-image maps 3:2 to 1536x1024 without response_format", async () => {

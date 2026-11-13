@@ -618,6 +618,30 @@ describe("chat completion - Phase 4 PDF preflight", () => {
     expect(fileParts[0].mediaType).toBe("application/pdf");
   });
 
+  test("OpenAI usage includes every finished step independently of saved messages", async () => {
+    const res = await makeRequest(app, "POST", `/api/chats/${chatId}/completion`, {
+      body: {
+        model: "openai-model",
+        messages: [{ id: crypto.randomUUID(), role: "user", content: "Use two steps" }],
+      },
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    const onStepFinish = streamTextCalls[0].onStepFinish;
+    onStepFinish({ usage: { inputTokens: 35, outputTokens: 15 } });
+    onStepFinish({ usage: { inputTokens: 45, outputTokens: 5 } });
+
+    const usage = await makeRequest(app, "GET", "/api/admin/usage", { cookie: adminCookie });
+    const { users } = await usage.json();
+    expect(users[0].lastChatAt).toBeGreaterThan(0);
+    expect(users[0].models[0]).toMatchObject({
+      model: "openai-model",
+      inputTokens: 80,
+      outputTokens: 20,
+      totalTokens: 100,
+    });
+  });
+
   test("Text-like attachments pass for all providers", async () => {
     const ctx = { app, chatId, cookie: adminCookie, userId: adminUserId };
     const { fileId, msgId } = await createFileFixture(ctx, {
