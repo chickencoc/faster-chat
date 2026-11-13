@@ -106,7 +106,7 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate }) => {
 
   return (
     <div className={`mb-8 flex w-full ${isUser ? "justify-end" : "justify-start"}`}>
-      <div className={`flex min-w-0 gap-4 ${isUser ? "flex-row-reverse" : "flex-row"}`}>
+      <div className={`flex min-w-0 gap-4 ${isUser ? "max-w-[85%] flex-row-reverse" : "flex-row"}`}>
         {!isUser && <ModelAvatar modelId={modelName} />}
 
         <div
@@ -175,7 +175,7 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate }) => {
                 const heading = part.text.match(/^\s*\*\*(.+?)\*\*[ \t]*(?:\r?\n|$)/);
                 return (
                   <details key={index} className="group">
-                    <summary className="text-theme-text flex cursor-pointer list-none items-center gap-2 font-semibold [&::-webkit-details-marker]:hidden">
+                    <summary className="text-theme-text-muted flex cursor-pointer list-none items-center gap-2 font-semibold [&::-webkit-details-marker]:hidden">
                       <span>{heading?.[1] ?? "Reasoning"}</span>
                       <ChevronRight className="h-4 w-4 shrink-0 transform-gpu transition-transform duration-150 group-open:rotate-90" />
                     </summary>
@@ -205,7 +205,7 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate }) => {
 
           <div
             data-chat-message-text
-            className={isUser ? "max-h-[60vh] overflow-y-auto font-medium" : ""}>
+            className={isUser ? "max-h-[60vh] overflow-y-auto font-medium wrap-anywhere" : ""}>
             <MarkdownContent content={content} />
           </div>
 

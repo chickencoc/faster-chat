@@ -239,7 +239,7 @@ const ChatInterface = ({ chatId, chat }) => {
       <Toaster position="top-center" theme="dark" richColors expand visibleToasts={3} />
 
       <div className="relative flex-1">
-        <div className="bg-theme-background sticky top-0 z-10 flex items-center justify-between px-2 py-3 md:px-8 md:py-5">
+        <div className="bg-theme-canvas sticky top-0 z-10 flex items-center justify-between px-8 py-3 md:py-4">
           <div className="flex items-center gap-3">
             <SidebarToolbar onNewChat={handleNewChat} onSearch={() => {}} />
           </div>
@@ -257,7 +257,7 @@ const ChatInterface = ({ chatId, chat }) => {
         <div
           ref={scrollContainerRef}
           style={{ scrollbarGutter: "stable both-edges" }}
-          className={`absolute inset-0 overflow-y-scroll pt-12 md:px-8 ${hasQuote ? "pb-[260px]" : "pb-[180px]"}`}>
+          className={`absolute inset-0 overflow-y-scroll px-8 pt-12 ${hasQuote ? "pb-[260px]" : "pb-[180px]"}`}>
           <div className="mx-auto mt-6 pt-3 max-w-4xl">
             <MessageList
               chatId={chatId}

@@ -502,7 +502,7 @@ const Sidebar = () => {
       <div
         className={`bg-theme-canvas-alt border-theme-surface-strong ease-snappy fixed inset-y-0 left-0 z-50 flex w-72 transform-gpu flex-col border-r transition-transform duration-300 select-none [&_input]:select-text ${getSidebarTransform()}`}>
         {/* Header */}
-        <div className="flex items-center justify-between p-6">
+        <div className="flex items-center justify-between px-6 pt-4 pb-6">
           <div
             className="min-w-0 cursor-pointer"
             onClick={handleTitleClick}
