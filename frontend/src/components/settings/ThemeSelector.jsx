@@ -1,6 +1,7 @@
 import { useThemeStore } from "@/state/useThemeStore";
+import { Disclosure, DisclosureButton, DisclosurePanel } from "@headlessui/react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Moon, Sun } from "lucide-preact";
+import { Check, ChevronRight, Moon, Sun } from "lucide-preact";
 
 // Mini color swatches showing the theme's personality
 const ThemeSwatch = ({ colors, mode }) => {
@@ -45,13 +46,7 @@ const ModeToggle = ({ mode, setMode }) => {
 };
 
 export const ThemeSelector = () => {
-  const { themeId, mode, availableThemes, currentTheme, setTheme, setMode } = useThemeStore();
-
-  // Build theme objects with their data for display
-  const themesWithData = availableThemes.map((t) => ({
-    ...t,
-    colors: currentTheme?.id === t.id ? currentTheme.colors : null,
-  }));
+  const { themeId, mode, availableThemes, setTheme, setMode } = useThemeStore();
 
   return (
     <div className="space-y-6">
@@ -61,11 +56,17 @@ export const ThemeSelector = () => {
         <ModeToggle mode={mode} setMode={setMode} />
       </div>
 
-      {/* Theme Grid */}
-      <div>
-        <label className="text-theme-text-muted mb-3 block text-sm font-medium">Color Theme</label>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {themesWithData.map((theme) => (
+      <Disclosure>
+        <DisclosureButton className="group text-theme-text-muted hover:text-theme-text inline-flex items-center gap-2 rounded-full text-sm font-medium transition-colors duration-75">
+          <ChevronRight
+            size={16}
+            className="transform-gpu transition-transform duration-150 group-data-open:rotate-90"
+            aria-hidden="true"
+          />
+          Color Theme
+        </DisclosureButton>
+        <DisclosurePanel className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {availableThemes.map((theme) => (
             <ThemeCardWithData
               key={theme.id}
               themeId={theme.id}
@@ -76,8 +77,8 @@ export const ThemeSelector = () => {
               mode={mode}
             />
           ))}
-        </div>
-      </div>
+        </DisclosurePanel>
+      </Disclosure>
     </div>
   );
 };

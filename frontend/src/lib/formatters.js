@@ -1,3 +1,29 @@
+const messageTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+const messageWeekday = new Intl.DateTimeFormat("en-US", { weekday: "long" });
+const messageDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const messageDateWithYear = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+function calendarDay(date) {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+}
+
+export function formatMessageTime(sentAt, today = new Date()) {
+  const time = messageTime.format(sentAt);
+  if (sentAt.getFullYear() !== today.getFullYear()) {
+    return `${messageDateWithYear.format(sentAt)} at ${time}`;
+  }
+
+  const daysAgo = calendarDay(today) - calendarDay(sentAt);
+  if (daysAgo === 0) return `Today at ${time}`;
+  if (daysAgo === 1) return `Yesterday at ${time}`;
+  if (daysAgo > 1 && daysAgo < 7) return `${messageWeekday.format(sentAt)} at ${time}`;
+  return `${messageDate.format(sentAt)} at ${time}`;
+}
+
 export function formatDate(date) {
   const normalized = date instanceof Date ? date : new Date(date);
   return new Intl.DateTimeFormat("en-US", {

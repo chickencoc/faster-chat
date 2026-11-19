@@ -1,6 +1,6 @@
 {
   "name": "faster-chat-monorepo",
-  "version": "0.2.1",
+  "version": "0.3.1_oai",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -28,10 +28,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/1337hero/faster-chat"
+    "url": "https://github.com/chickencoc/faster-chat"
   },
   "license": "MIT",
-  "author": "1337 Hero, LLC",
+  "author": "ducking.kr",
   "devDependencies": {
     "concurrently": "^9.2.1",
     "oxlint": "^1.62.0",

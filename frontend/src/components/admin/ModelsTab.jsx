@@ -14,7 +14,9 @@ import {
   AlertTriangle,
   Database,
   Download,
+  RefreshCw,
 } from "lucide-preact";
+import { toast } from "sonner";
 import { formatPrice, formatContextWindow } from "@faster-chat/shared";
 import { providersClient } from "@/lib/providersClient";
 import { Switch } from "@/components/ui/Switch";
@@ -41,6 +43,19 @@ const ModelsTab = () => {
   const { data: providersData } = useQuery({
     queryKey: ["admin", "providers"],
     queryFn: () => providersClient.getProviders(),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: () => providersClient.syncModels(),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin", "models"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "providers"] }),
+        queryClient.invalidateQueries({ queryKey: ["models"] }),
+      ]);
+      toast.success("Model list synced from models.dev.");
+    },
+    onError: (error) => toast.error(error.message),
   });
 
   const models = data?.models || [];
@@ -182,6 +197,25 @@ const ModelsTab = () => {
     }, 2000);
   };
 
+  const heading = (
+    <div className="flex items-center gap-2">
+      <h2 className="text-theme-text text-lg font-semibold">Available Models</h2>
+      <button
+        type="button"
+        onClick={() => syncMutation.mutate()}
+        disabled={syncMutation.isPending}
+        aria-label="Sync models from models.dev"
+        aria-busy={syncMutation.isPending}
+        title="Sync models from models.dev"
+        className="text-theme-text-muted hover:bg-theme-surface hover:text-theme-text rounded-full p-1 transition-colors duration-75 disabled:cursor-wait disabled:opacity-50">
+        <RefreshCw
+          aria-hidden="true"
+          className={`h-4 w-4 ${syncMutation.isPending ? "transform-gpu animate-spin" : ""}`}
+        />
+      </button>
+    </div>
+  );
+
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -203,7 +237,7 @@ const ModelsTab = () => {
       <div className="flex h-full flex-col">
         <div className="border-theme-surface flex items-center justify-between border-b px-6 py-4">
           <div>
-            <h2 className="text-theme-text text-lg font-semibold">Available Models</h2>
+            {heading}
             <p className="text-theme-text-muted mt-1 text-sm">
               Enable or disable models for use in chat
             </p>
@@ -227,7 +261,7 @@ const ModelsTab = () => {
       {/* Header */}
       <div className="border-theme-surface flex items-center justify-between border-b px-6 py-4">
         <div>
-          <h2 className="text-theme-text text-lg font-semibold">Available Models</h2>
+          {heading}
           <p className="text-theme-text-muted mt-1 text-sm">
             {models.filter((m) => m.enabled).length} of {models.length} models enabled
           </p>

@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { PROVIDERS } from "@faster-chat/shared";
 import { ENDPOINT_RATE_LIMITS } from "../lib/constants.js";
-import { dbUtils } from "../lib/db.js";
+import db, { dbUtils } from "../lib/db.js";
 import { HTTP_STATUS } from "../lib/httpStatus.js";
+import { fetchModelsDevDatabase, getModelsForProvider } from "../lib/modelsdev.js";
 import { validateProviderBaseUrl } from "../lib/ssrf.js";
 import { ensureSession, requireRole } from "../middleware/auth.js";
 import { createRateLimiter } from "../middleware/rateLimiter.js";
@@ -106,6 +108,55 @@ adminModelsRouter.get("/", async (c) => {
   });
 
   return c.json({ models: modelsWithMetadata });
+});
+
+adminModelsRouter.post("/sync", async (c) => {
+  try {
+    await fetchModelsDevDatabase({ force: true });
+    const catalogs = await Promise.all(
+      dbUtils
+        .getAllProviders()
+        .filter((provider) => PROVIDERS[provider.name]?.type === "official")
+        .map(async (provider) => ({
+          providerId: provider.id,
+          models: await getModelsForProvider(provider.name),
+        }))
+    );
+
+    db.transaction(() => {
+      for (const { providerId, models } of catalogs) {
+        const existing = new Map(
+          dbUtils.getModelsByProvider(providerId).map((model) => [model.model_id, model])
+        );
+        for (const model of models) {
+          const current = existing.get(model.model_id);
+          const modelId =
+            current?.id ??
+            dbUtils.createModel(
+              providerId,
+              model.model_id,
+              model.display_name,
+              false,
+              model.model_type
+            );
+          const metadata = dbUtils.getModelMetadata(modelId);
+          dbUtils.setModelMetadata(modelId, {
+            ...model.metadata,
+            supports_image_to_image:
+              metadata?.supports_image_to_image ?? model.metadata.supports_image_to_image,
+          });
+        }
+      }
+    })();
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error("Failed to sync models.dev:", error.message);
+    return c.json(
+      { error: "Failed to sync models from models.dev. Please try again." },
+      HTTP_STATUS.BAD_GATEWAY
+    );
+  }
 });
 
 adminModelsRouter.get("/:id", async (c) => {

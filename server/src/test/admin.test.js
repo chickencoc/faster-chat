@@ -12,6 +12,9 @@ import {
 import { dbUtils } from "../lib/db.js";
 import { migration as initialSchema } from "../lib/db/migrations/001_initial_schema.js";
 import { migration as openAIModelUsage } from "../lib/db/migrations/015_openai_model_usage.js";
+import { migration as openAIToolUsage } from "../lib/db/migrations/016_openai_tool_usage.js";
+import { migration as openAIDailyUsage } from "../lib/db/migrations/017_openai_daily_usage.js";
+import { createUsageUtils } from "../lib/db/usage.js";
 
 test("usage migration backfills OpenAI messages and skips malformed metadata", () => {
   using database = new Database(":memory:");
@@ -42,6 +45,31 @@ test("usage migration backfills OpenAI messages and skips malformed metadata", (
       total_tokens: 100,
     },
   ]);
+
+  database.exec(`
+    INSERT INTO openai_model_usage VALUES (1, 'gpt-image-2.6-flare', 600, 200, 5000, 5200);
+    INSERT INTO files (id, user_id, filename, stored_filename, path, size, meta, created_at) VALUES
+      ('f', 1, 'image.png', 'f.png', 'f.png', 100, '{"type":"generated","source":"openai"}', 700),
+      ('g', 1, 'image.png', 'g.png', 'g.png', 100, '{"type":"generated","source":"google"}', 800);
+  `);
+  openAIToolUsage.up(database);
+  database.exec(
+    "CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)"
+  );
+  openAIDailyUsage.up(database);
+  const usage = createUsageUtils({ db: database });
+  const [user] = usage.getOpenAIUsageByUser();
+  expect(user).toMatchObject({
+    totalTokens: 100,
+    lastChatAt: 600,
+    tools: { image: { count: 1, hasUnpricedUsage: true, hasEstimatedCount: true } },
+  });
+  expect(user.models.map(({ model }) => model)).toEqual(["gpt-test"]);
+  expect(
+    database.query("SELECT total_tokens FROM openai_model_usage WHERE is_legacy_image = 1").get()
+  ).toEqual({ total_tokens: 5200 });
+  const [dailyUser] = usage.getOpenAIUsageByUser({ start: "1970-01-01", end: "1970-01-01" });
+  expect(dailyUser).toEqual(user);
 });
 
 describe("admin routes", () => {
@@ -186,9 +214,19 @@ describe("admin routes", () => {
     dbUtils.setModelMetadata(pricedModel, { inputPrice: 2, outputPrice: 8 });
     dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-priced", 2000);
     dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-priced", 1000);
-    dbUtils.addOpenAIUsage(memberUser.id, "gpt-priced", { inputTokens: 800, outputTokens: 200 });
+    dbUtils.addOpenAIUsage(
+      memberUser.id,
+      "gpt-priced",
+      { inputTokens: 800, outputTokens: 200 },
+      2000
+    );
     dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-unpriced", 3000);
-    dbUtils.addOpenAIUsage(memberUser.id, "gpt-unpriced", { inputTokens: 250, outputTokens: 50 });
+    dbUtils.addOpenAIUsage(
+      memberUser.id,
+      "gpt-unpriced",
+      { inputTokens: 250, outputTokens: 50 },
+      3000
+    );
     dbUtils.recordOpenAIChatRequest(memberUser.id, "gpt-in-flight", 4000);
 
     const { users } = await (await getUsage(adminCookie)).json();
@@ -221,6 +259,47 @@ describe("admin routes", () => {
         .query("SELECT last_requested_at FROM openai_model_usage WHERE model_id = ?")
         .get("gpt-priced").last_requested_at
     ).toBe(2000);
+  });
+
+  test("GET /api/admin/usage filters tokens, tools and last chat by inclusive KST dates", async () => {
+    const getUsage = (query) =>
+      makeRequest(app, "GET", `/api/admin/usage?${query}`, { cookie: adminCookie });
+    const providerId =
+      dbUtils.getProviderByName("openai")?.id ??
+      dbUtils.createProvider("openai", "OpenAI", "official", null, null, null, null);
+    const modelId = "gpt-date-test";
+    dbUtils.setModelMetadata(dbUtils.createModel(providerId, modelId, "Date test"), {
+      inputPrice: 2,
+    });
+    const start = Date.parse("2026-10-31T15:00:00Z");
+    const end = Date.parse("2026-11-02T15:00:00Z");
+    for (const [timestamp, tokens] of [
+      [start - 1, 1000],
+      [start, 10],
+      [end - 1, 20],
+      [end, 2000],
+    ]) {
+      dbUtils.recordOpenAIChatRequest(memberUser.id, modelId, timestamp);
+      dbUtils.addOpenAIUsage(memberUser.id, modelId, { inputTokens: tokens }, timestamp);
+      dbUtils.addOpenAIToolUsage(memberUser.id, timestamp, "image", tokens, 0.04);
+      dbUtils.addOpenAIToolUsage(memberUser.id, timestamp, "webSearch", tokens, 0.01);
+    }
+
+    const result = await getUsage("start=2026-11-01&end=2026-11-02");
+    expect(result.status).toBe(200);
+    const { users } = await result.json();
+    expect(users.find((user) => user.id === memberUser.id)).toMatchObject({
+      totalTokens: 30,
+      lastChatAt: end - 1,
+      models: [{ model: modelId, inputTokens: 30, estimatedCost: 0.00006 }],
+      tools: {
+        image: { count: 30, estimatedCost: 0.08 },
+        webSearch: { count: 30, estimatedCost: 0.02 },
+      },
+    });
+    expect((await getUsage("start=2026-11-03&end=2026-11-02")).status).toBe(400);
+    expect((await getUsage("start=2026-02-30&end=2026-11-02")).status).toBe(400);
+    expect((await getUsage("start=2026-11-01")).status).toBe(400);
   });
 
   describe("POST /api/admin/users", () => {

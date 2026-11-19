@@ -5,8 +5,9 @@ export const adminClient = {
     return apiFetch("/api/admin/users");
   },
 
-  async getUsage() {
-    return apiFetch("/api/admin/usage");
+  async getUsage(range) {
+    const query = range ? `?${new URLSearchParams(range)}` : "";
+    return apiFetch(`/api/admin/usage${query}`);
   },
 
   async createUser(username, password, role = "member") {

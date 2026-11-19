@@ -36,6 +36,8 @@ export function useChatStream({
   memoryEnabled,
   persistedMessages,
   generationId,
+  generationModel,
+  generationReplacesMessageId,
   refreshMessages,
 }) {
   const userId = useAuthState((state) => state.user?.id);
@@ -57,6 +59,8 @@ export function useChatStream({
   const messageTimestampsRef = useRef(new Map());
   const regeneratingId = useRef(null);
   const localJob = useRef(null);
+  const resumption = useRef(null);
+  const attemptedGeneration = useRef(null);
   const observedGeneration = useRef(generationId);
 
   useEffect(() => {
@@ -74,7 +78,19 @@ export function useChatStream({
     () =>
       new DefaultChatTransport({
         api: `/api/chats/${chatId}/completion`,
+        prepareReconnectToStreamRequest: ({ requestMetadata }) => ({
+          api: `/api/chats/${chatId}/stream?${new URLSearchParams({ generationId: requestMetadata })}`,
+        }),
         fetch: async (input, init) => {
+          if (init.method === "GET") {
+            const signal = resumption.current?.controller.signal;
+            try {
+              return await fetch(input, { ...init, signal });
+            } catch (error) {
+              if (signal?.aborted) return new Response(null, { status: 204 });
+              throw error;
+            }
+          }
           const response = await fetch(input, init);
           if (response.ok) {
             const job = localJob.current;
@@ -111,7 +127,9 @@ export function useChatStream({
             body: {
               model: modelRef.current,
               generationId: localJob.current?.id,
-              ...(trigger === "regenerate-message" && { replaceMessageId: regeneratingId.current }),
+              ...(regeneratingId.current
+                ? { replaceMessageId: regeneratingId.current }
+                : { replyTo: localJob.current?.replyTo }),
               ...openAIOptions.current,
               systemPromptId: "default",
               messages: normalized,
@@ -129,6 +147,7 @@ export function useChatStream({
     setMessages,
     sendMessage,
     regenerate,
+    resumeStream,
     status,
     error,
     clearError,
@@ -136,8 +155,12 @@ export function useChatStream({
     id: chatId,
     messages: [],
     transport,
-    onFinish: () => {
+    onFinish: ({ isDisconnect }) => {
+      if (isDisconnect && localJob.current && !localJob.current.stopRequested) {
+        attemptedGeneration.current = null;
+      }
       localJob.current = null;
+      refreshMessages();
       queryClient.invalidateQueries({ queryKey: chatKeys.detail(userId, chatId) });
     },
   });
@@ -145,15 +168,56 @@ export function useChatStream({
   const isLocallyStreaming = status === "streaming" || status === "submitted";
   const isStreaming = isLocallyStreaming || Boolean(generationId);
 
+  useEffect(() => {
+    return () => resumption.current?.controller.abort();
+  }, [chatId]);
+
+  useEffect(() => {
+    if (!generationId || isLocallyStreaming) return;
+
+    function reconnect() {
+      if (localJob.current || resumption.current?.pending) return;
+      attemptedGeneration.current = generationId;
+      resumption.current?.controller.abort();
+      const connection = {
+        controller: new AbortController(),
+        model: generationModel,
+        replacesMessageId: generationReplacesMessageId,
+        pending: true,
+      };
+      resumption.current = connection;
+      setMessages([]);
+      void resumeStream({ metadata: generationId }).finally(() => {
+        connection.pending = false;
+      });
+    }
+
+    function reconnectWhenVisible() {
+      if (document.visibilityState === "visible") reconnect();
+    }
+
+    if (generationId !== attemptedGeneration.current) reconnect();
+    document.addEventListener("visibilitychange", reconnectWhenVisible);
+    return () => document.removeEventListener("visibilitychange", reconnectWhenVisible);
+  }, [
+    generationId,
+    generationModel,
+    generationReplacesMessageId,
+    isLocallyStreaming,
+    resumeStream,
+    setMessages,
+  ]);
+
   const streamingMessagesWithModel = streamingMessages.map((msg) => ({
     ...ensureTimestamp(msg, messageTimestampsRef),
-    model: msg.role === "assistant" ? modelRef.current : msg.model,
+    model: msg.role === "assistant" ? (resumption.current?.model ?? modelRef.current) : msg.model,
     fileIds: msg.fileIds ?? msg.metadata?.fileIds,
   }));
 
   const messages = isLocallyStreaming
     ? deduplicateMessages([...formattedMessages, ...streamingMessagesWithModel]).filter(
-        (message) => message.id !== regeneratingId.current
+        (message) =>
+          message.id !== (resumption.current?.replacesMessageId ?? regeneratingId.current)
       )
     : formattedMessages;
 
@@ -167,17 +231,30 @@ export function useChatStream({
     };
     if (fileIds.length > 0) message.fileIds = fileIds;
     messageTimestampsRef.current.set(message.id, message.createdAt);
-    localJob.current = { id: crypto.randomUUID(), stopRequested: false };
+    localJob.current = {
+      id: crypto.randomUUID(),
+      stopRequested: false,
+      replyTo: { id: message.id, createdAt: message.createdAt },
+    };
+    attemptedGeneration.current = localJob.current.id;
+    resumption.current = null;
     setMessages(formattedMessages);
     await sendMessage(message);
   }
 
-  async function regenerateResponse() {
-    const previous = formattedMessages.at(-1);
-    if (previous?.role !== "assistant" || isStreaming || localJob.current) return;
-    regeneratingId.current = previous.id;
-    setMessages(formattedMessages);
-    localJob.current = { id: crypto.randomUUID(), stopRequested: false };
+  async function answerFromHistory(history) {
+    const previous = history.at(-1);
+    if (!previous || isStreaming || localJob.current) return;
+    regeneratingId.current = previous.role === "assistant" ? previous.id : null;
+    setMessages(history);
+    localJob.current = {
+      id: crypto.randomUUID(),
+      stopRequested: false,
+      replyTo:
+        previous.role === "user" ? { id: previous.id, createdAt: previous.createdAt } : undefined,
+    };
+    attemptedGeneration.current = localJob.current.id;
+    resumption.current = null;
     try {
       await regenerate({ messageId: previous.id });
     } finally {
@@ -202,7 +279,8 @@ export function useChatStream({
   return {
     messages,
     send,
-    regenerate: regenerateResponse,
+    regenerate: () => answerFromHistory(formattedMessages),
+    answerFromHistory,
     stop,
     status: isStreaming && !isLocallyStreaming ? "submitted" : status,
     error,

@@ -35,7 +35,15 @@ const EmptyState = () => (
   </div>
 );
 
-const MessageList = ({ chatId, messages, isLoading, isGeneratingImage, status, onRegenerate }) => {
+const MessageList = ({
+  chatId,
+  messages,
+  isLoading,
+  isGeneratingImage,
+  status,
+  onRegenerate,
+  onResend,
+}) => {
   const messageListRef = useRef(null);
   const latest = messages.at(-1);
   const isStreaming = status === "streaming" || status === "submitted";
@@ -47,13 +55,20 @@ const MessageList = ({ chatId, messages, isLoading, isGeneratingImage, status, o
 
   return (
     <div ref={messageListRef} className="space-y-4" aria-live="polite">
-      {messages.map((message) => {
+      {messages.map((message, index) => {
         const isActiveAssistant = message.id === latest.id && message.role === "assistant";
+        const busy = isLoading || isGeneratingImage || isStreaming;
 
         return (
           <MessageItem
             key={message.id}
             message={message}
+            onResend={busy ? undefined : onResend}
+            canRetry={
+              message.role === "user" &&
+              !busy &&
+              (message.unsaved || messages[index + 1]?.role !== "assistant")
+            }
             isStreaming={isActiveAssistant && isStreaming}
             onRegenerate={isActiveAssistant && !isStreaming ? onRegenerate : undefined}
           />

@@ -9,6 +9,31 @@ vi.mock("./useChatStream", () => ({ useChatStream: vi.fn() }));
 
 afterEach(cleanup);
 
+test("keeps a failed save available for retry with its original attachments and id", async () => {
+  const saveUserMessage = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+  const send = vi.fn();
+  useChatPersistence.mockReturnValue({
+    saveUserMessage,
+    reviseUserMessage: vi.fn().mockResolvedValue(null),
+    messages: [],
+  });
+  useChatStream.mockReturnValue({ messages: [], clearError: vi.fn(), send });
+  const { result } = renderHook(() => useChat({ id: "chat" }));
+  await act(async () => result.current.submitMessage({ content: "first", fileIds: ["file"] }));
+  const failed = result.current.messages[0];
+  expect(failed).toMatchObject({ unsaved: true, content: "first", fileIds: ["file"] });
+  await act(async () =>
+    result.current.submitMessage({ content: "edited", fileIds: failed.fileIds, target: failed })
+  );
+  expect(saveUserMessage.mock.calls[1][0]).toMatchObject({
+    id: failed.id,
+    content: "edited",
+    fileIds: ["file"],
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(result.current.messages).toEqual([]);
+});
+
 test("stopping during the first save prevents the completion request and allows another send", async () => {
   let finishSave;
   const save = new Promise((resolve) => {

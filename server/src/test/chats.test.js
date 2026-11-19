@@ -290,6 +290,54 @@ describe("chat routes", () => {
     });
   });
 
+  test("restores a failed send at its original position and keeps its file through later edits", async () => {
+    const chat = await makeRequest(app, "POST", "/api/chats", {
+      cookie: adminCookie,
+      body: {},
+    }).then((r) => r.json());
+    const path = `/api/chats/${chat.id}/messages`;
+    const post = (content) =>
+      makeRequest(app, "POST", path, { cookie: adminCookie, body: { role: "user", content } }).then(
+        (r) => r.json()
+      );
+    const before = await post("before");
+    const after = await post("after");
+    const id = crypto.randomUUID();
+    const file = crypto.randomUUID();
+    const owner = dbUtils.getUserByUsername("admin");
+    dbUtils.createFile(file, owner.id, "source.txt", "source", "test/source", "text/plain", 1);
+    const patch = (body) =>
+      makeRequest(app, "PATCH", `${path}/${id}`, { cookie: adminCookie, body });
+    const revision = {
+      expectedCreatedAt: 1,
+      expectedLastId: after.id,
+      expectedLastCreatedAt: after.createdAt,
+      content: "retried",
+      restore: { after: { id: before.id, createdAt: before.createdAt }, fileIds: [file] },
+    };
+    expect(
+      (await patch({ ...revision, restore: { ...revision.restore, fileIds: ["missing-file"] } }))
+        .status
+    ).toBe(403);
+    const restored = await patch(revision);
+    expect(restored.status).toBe(200);
+    const { messages } = await restored.json();
+    expect(messages.map((message) => message.content)).toEqual(["before", "retried"]);
+    expect(messages[1].fileIds).toEqual([file]);
+    const edited = await patch({
+      expectedCreatedAt: messages[1].createdAt,
+      expectedLastId: id,
+      expectedLastCreatedAt: messages[1].createdAt,
+      content: "edited",
+    });
+    expect(edited.status).toBe(200);
+    expect((await edited.json()).messages[1]).toMatchObject({
+      id,
+      content: "edited",
+      fileIds: [file],
+    });
+  });
+
   describe("cross-user access", () => {
     let adminChatId;
 

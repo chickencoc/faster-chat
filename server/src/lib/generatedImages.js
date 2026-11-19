@@ -10,6 +10,7 @@ import {
   deleteFileFromDisk,
 } from "./fileUtils.js";
 import { getImageDimensions } from "./imageValidation.js";
+import { openAIErrorFields } from "./openAIDebug.js";
 
 const GENERATED_DIR = path.join(FILE_CONFIG.UPLOAD_DIR, IMAGE_GENERATION.GENERATED_DIR);
 
@@ -98,6 +99,7 @@ export function createGeneratedImageTransform({
   model,
   modelDisplayName,
   fileIds,
+  debug,
 }) {
   return () =>
     new TransformStream({
@@ -118,6 +120,12 @@ export function createGeneratedImageTransform({
           const mimeType = "image/png";
           const buffer = Buffer.from(part.output.result, "base64");
           const { width, height } = getImageDimensions(buffer, mimeType);
+          debug?.log("image.received", {
+            itemId: part.toolCallId,
+            bytes: buffer.byteLength,
+            width,
+            height,
+          });
           const aspectRatio = IMAGE_GENERATION.ASPECT_RATIOS.find((ratio) => {
             const [x, y] = ratio.split(":").map(Number);
             return x * height === y * width;
@@ -138,9 +146,11 @@ export function createGeneratedImageTransform({
             throw new Error("Generated image record was not saved");
           }
           fileIds.push(image.id);
+          debug?.log("image.saved", { itemId: part.toolCallId, fileId: image.id });
           controller.enqueue({ ...part, output: { fileId: image.id } });
         } catch (error) {
-          console.error("Failed to save generated image:", error);
+          console.error("Failed to save generated image:", openAIErrorFields(error));
+          debug?.log("image.save_failed", { itemId: part.toolCallId, ...openAIErrorFields(error) });
           controller.enqueue({ type: "error", error: new Error("Failed to save generated image") });
         }
       },

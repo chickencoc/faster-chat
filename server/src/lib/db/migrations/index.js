@@ -13,6 +13,9 @@ import { migration as chatModelSettings } from "./012_chat_model_settings.js";
 import { migration as userEmail } from "./013_user_email.js";
 import { migration as sessionSecurity } from "./014_session_security.js";
 import { migration as openAIModelUsage } from "./015_openai_model_usage.js";
+import { migration as openAIToolUsage } from "./016_openai_tool_usage.js";
+import { migration as openAIDailyUsage } from "./017_openai_daily_usage.js";
+import { migration as backfillWebSearchDates } from "./018_backfill_web_search_dates.js";
 
 export const migrations = [
   initialSchema,
@@ -30,4 +33,7 @@ export const migrations = [
   userEmail,
   sessionSecurity,
   openAIModelUsage,
+  openAIToolUsage,
+  openAIDailyUsage,
+  backfillWebSearchDates,
 ];

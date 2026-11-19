@@ -8,6 +8,7 @@ import {
 } from "./helpers.js";
 import { dbUtils } from "../lib/db.js";
 import { encryptApiKey } from "../lib/encryption.js";
+import { fetchModelsDevDatabase } from "../lib/modelsdev.js";
 
 function seedProvider() {
   const { encryptedKey, iv, authTag } = encryptApiKey("sk-test-key-12345");
@@ -247,6 +248,88 @@ describe("model routes", () => {
         cookie: adminCookie,
       });
       expect(res.status).toBe(404);
+    });
+  });
+
+  describe("POST /api/admin/models/sync", () => {
+    test("requires an administrator session", async () => {
+      const anonymous = await makeRequest(app, "POST", "/api/admin/models/sync");
+      const member = await makeRequest(app, "POST", "/api/admin/models/sync", {
+        cookie: memberCookie,
+      });
+      expect(anonymous.status).toBe(401);
+      expect(member.status).toBe(403);
+    });
+
+    test("fetches a fresh catalog and preserves model preferences across repeated syncs", async () => {
+      const openaiId = dbUtils.createProvider("openai", "OpenAI", "official");
+      const currentId = dbUtils.createModel(openaiId, "current", "My custom name", true);
+      const disabledId = dbUtils.createModel(openaiId, "disabled", "Disabled", false);
+      const customId = dbUtils.createModel(openaiId, "custom", "Custom", false);
+      dbUtils.updateModel(currentId, { isDefault: true });
+      dbUtils.setModelMetadata(currentId, { input_price_per_1m: 10, supports_image_to_image: 1 });
+      const originalFetch = globalThis.fetch;
+      let catalog = { openai: { models: {} } };
+      let fetches = 0;
+      globalThis.fetch = async () => {
+        fetches++;
+        return Response.json(catalog);
+      };
+      try {
+        await fetchModelsDevDatabase({ force: true });
+        catalog = {
+          openai: {
+            models: {
+              current: { name: "Updated name", cost: { input: 2 }, limit: { context: 128000 } },
+              disabled: { name: "Disabled" },
+              newest: { name: "Newest" },
+            },
+          },
+        };
+        for (let sync = 0; sync < 2; sync++) {
+          const response = await makeRequest(app, "POST", "/api/admin/models/sync", {
+            cookie: adminCookie,
+          });
+          expect(response.status).toBe(200);
+        }
+        expect(fetches).toBe(3);
+        expect(dbUtils.getModelById(currentId)).toMatchObject({
+          display_name: "My custom name",
+          enabled: 1,
+          is_default: 1,
+        });
+        expect(dbUtils.getModelMetadata(currentId)).toMatchObject({
+          input_price_per_1m: 2,
+          context_window: 128000,
+          supports_image_to_image: 1,
+        });
+        expect(dbUtils.getModelById(disabledId).enabled).toBe(0);
+        expect(dbUtils.getModelById(customId)).toBeDefined();
+        const newModels = dbUtils
+          .getModelsByProvider(openaiId)
+          .filter((m) => m.model_id === "newest");
+        expect(newModels).toHaveLength(1);
+        expect(newModels[0].enabled).toBe(0);
+        expect(dbUtils.getModelById(enabledModelId).display_name).toBe("GPT-4 Turbo");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    test("reports upstream failure even when an earlier catalog is cached", async () => {
+      const originalFetch = globalThis.fetch;
+      const before = dbUtils.getAllModels();
+      globalThis.fetch = async () => new Response("Unavailable", { status: 503 });
+      try {
+        const response = await makeRequest(app, "POST", "/api/admin/models/sync", {
+          cookie: adminCookie,
+        });
+        expect(response.status).toBe(502);
+        expect((await response.json()).error).toContain("models.dev");
+        expect(dbUtils.getAllModels()).toEqual(before);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
     });
   });
 });

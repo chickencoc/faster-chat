@@ -27,6 +27,8 @@ const ResetPasswordSchema = z.object({
   password: z.string().min(8).max(100),
 });
 
+const UsageRangeSchema = z.object({ start: z.iso.date(), end: z.iso.date() });
+
 adminRouter.get("/users", async (c) => {
   const users = dbUtils.getAllUsers();
   return c.json({ users });
@@ -34,7 +36,18 @@ adminRouter.get("/users", async (c) => {
 
 adminRouter.get("/usage", (c) => {
   c.header("Cache-Control", "no-store");
-  return c.json({ users: dbUtils.getOpenAIUsageByUser() });
+  const { start, end } = c.req.query();
+  if (start === undefined && end === undefined) {
+    return c.json({ users: dbUtils.getOpenAIUsageByUser() });
+  }
+  const range = UsageRangeSchema.safeParse({ start, end });
+  if (!range.success || start > end) {
+    return c.json(
+      { error: "Select a valid start and end date in chronological order." },
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+  return c.json(dbUtils.getOpenAIUsageForRange(range.data));
 });
 
 adminRouter.post("/users", async (c) => {

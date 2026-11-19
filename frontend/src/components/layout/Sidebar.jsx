@@ -493,7 +493,7 @@ const Sidebar = () => {
       {/* Overlay for mobile */}
       {isSidebarOpen && isMobile && (
         <div
-          className="bg-theme-canvas-strong/80 fixed inset-0 z-40 backdrop-blur-sm md:hidden"
+          className="bg-theme-canvas-strong/80 fixed inset-0 z-40 backdrop-blur-xxs md:hidden"
           onClick={() => setIsSidebarOpen(false)}
         />
       )}

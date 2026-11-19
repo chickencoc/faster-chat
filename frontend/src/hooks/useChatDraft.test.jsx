@@ -11,6 +11,7 @@ import { useUiState } from "@/state/useUiState";
 import { chatsClient } from "@/lib/chatsClient";
 import { chatKeys } from "./queryKeys";
 import { DRAFT_CHAT_ID, useChatNavigation } from "./useChatNavigation";
+import { useChatPersistence } from "./useChatPersistence";
 import {
   useCreateChatMutation,
   useCreateMessageMutation,
@@ -31,6 +32,7 @@ vi.mock("@/lib/chatsClient", () => ({
     getMessages: vi.fn(async () => []),
     createChat: vi.fn(),
     createMessage: vi.fn(),
+    reviseMessage: vi.fn(),
   },
 }));
 
@@ -45,6 +47,7 @@ function Probe() {
     send: useCreateMessageMutation(),
     chat: useChatQuery(id),
     messages: useMessagesQuery(id),
+    persistence: useChatPersistence(id),
     ...useChatNavigation(),
   };
   return null;
@@ -82,6 +85,33 @@ afterEach(() => {
 });
 
 describe("new chat drafts", () => {
+  test("recovers a saved first turn after a lost acknowledgement before retrying it", async () => {
+    await act(async () => {
+      await hooks.create.mutateAsync();
+    });
+    const draft = useUiState.getState().draftChat;
+    const original = { id: "first", role: "user", content: "Original", createdAt: 100 };
+    const edited = { ...original, createdAt: 200, content: "Edited" };
+    chatsClient.getChat.mockResolvedValueOnce(draft);
+    chatsClient.getMessages.mockResolvedValue([original]);
+    chatsClient.reviseMessage.mockResolvedValueOnce({ messages: [edited] });
+    let history;
+    await act(async () => {
+      history = await hooks.persistence.reviseUserMessage(
+        { ...original, createdAt: 50, unsaved: true },
+        "Edited"
+      );
+    });
+    expect(history).toMatchObject([edited]);
+    expect(chatsClient.reviseMessage).toHaveBeenCalledWith(draft.id, "first", {
+      content: "Edited",
+      expectedCreatedAt: 100,
+      expectedLastId: "first",
+      expectedLastCreatedAt: 100,
+    });
+    expect(chatsClient.createChat).not.toHaveBeenCalled();
+    expect(useUiState.getState().draftChat).toBeNull();
+  });
   test("persists the last used models separately for each account and model type", () => {
     const { rememberModel, setPreferredModel } = useUiState.getState();
     act(() => {

@@ -17,6 +17,8 @@ import { HTTP_STATUS } from "../lib/httpStatus.js";
 import { ENDPOINT_RATE_LIMITS } from "../lib/constants.js";
 import { ensureGeneratedDirectory, saveGeneratedImage } from "../lib/generatedImages.js";
 import { generateImageForProvider } from "../lib/imageProviderFactory.js";
+import { estimateOpenAIImageCost } from "../lib/openAIToolUsage.js";
+import { createOpenAIDebug, openAIErrorFields, openAIUsageFields } from "../lib/openAIDebug.js";
 import { getModelInstance } from "../lib/providerFactory.js";
 import {
   buildReversePromptSystemPrompt,
@@ -36,7 +38,7 @@ export const imagesRouter = new Hono();
 // Apply auth middleware to all routes
 imagesRouter.use("/*", ensureSession);
 
-function normalizeProviderError(error) {
+function normalizeProviderError(error, isOpenAI) {
   const message = (error?.message || "").toLowerCase();
 
   if (message.includes("invalid api token") || message.includes("authentication")) {
@@ -47,7 +49,7 @@ function normalizeProviderError(error) {
     return "Rate limit exceeded. Please try again later.";
   }
 
-  console.error("Image generation failed:", error);
+  console.error("Image generation failed:", isOpenAI ? openAIErrorFields(error) : error);
   return "Image generation failed";
 }
 
@@ -56,7 +58,7 @@ function normalizeProviderError(error) {
 // vision by definition; enhancement is text→text but shares this gate so both
 // tools expose one model picker and one rule in the UI. Returns the model
 // instance or an error message for a 400.
-function resolveVisionModel(modelId) {
+function resolveVisionModel(modelId, operation) {
   const modelRecord = dbUtils.getEnabledModelWithProvider(modelId);
   if (!modelRecord) {
     return { error: `Model ${modelId} is disabled or not registered` };
@@ -66,7 +68,9 @@ function resolveVisionModel(modelId) {
       error: `Model ${modelId} does not support vision. Choose a vision-capable chat model.`,
     };
   }
-  return { model: getModelInstance(modelRecord, decryptApiKey) };
+  const isOpenAI = modelRecord.provider_name === "openai";
+  const debug = isOpenAI ? createOpenAIDebug({ operation, model: modelId }) : undefined;
+  return { model: getModelInstance(modelRecord, decryptApiKey, debug), debug, isOpenAI };
 }
 
 imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN), async (c) => {
@@ -183,10 +187,23 @@ imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN)
   }
 
   const trimmedPrompt = prompt.trim();
+  const batchDebug =
+    providerName === "openai"
+      ? createOpenAIDebug({
+          operation: "image_batch",
+          chatId: typeof chatId === "string" ? chatId : undefined,
+          model: modelIdentifier,
+        })
+      : undefined;
+  batchDebug?.log("image.batch_started", { imageCount: numImages });
   if (providerName === "openai") {
     dbUtils.recordOpenAIChatRequest(user.id, modelIdentifier, requestedAt);
   }
   const tasks = Array.from({ length: numImages }, (_, index) => async () => {
+    const debug = batchDebug?.child({
+      operation: references ? "image_edit" : "image_generation",
+      index,
+    });
     let image;
     try {
       image = await generateImageForProvider(providerName, apiKey, {
@@ -196,12 +213,17 @@ imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN)
         baseUrl,
         references,
         complexity,
+        ...(debug && { debug }),
       });
     } catch (error) {
-      return { index, error: normalizeProviderError(error) };
+      debug?.log("image.failed", openAIErrorFields(error));
+      return { index, error: normalizeProviderError(error, providerName === "openai") };
     }
-    if (providerName === "openai") dbUtils.addOpenAIUsage(user.id, modelIdentifier, image.usage);
-    return { index, image };
+    if (providerName === "openai") {
+      const cost = estimateOpenAIImageCost(modelIdentifier, image.usage, { textOnly: !references });
+      dbUtils.addOpenAIToolUsage(user.id, requestedAt, "image", 1, cost);
+    }
+    return { index, image, debug };
   });
 
   const results = await runWithConcurrency(tasks, MAX_CONCURRENT_GENERATIONS);
@@ -215,27 +237,39 @@ imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN)
       continue;
     }
 
-    const record = await saveGeneratedImage({
-      user,
-      buffer: result.image.buffer,
-      mimeType: result.image.mimeType,
-      prompt: trimmedPrompt,
-      model: modelIdentifier,
-      modelDisplayName,
-      aspectRatio,
-      source: providerName,
-      chatId,
-      referenceIds: referenceFileIds,
-    });
+    let record;
+    try {
+      record = await saveGeneratedImage({
+        user,
+        buffer: result.image.buffer,
+        mimeType: result.image.mimeType,
+        prompt: trimmedPrompt,
+        model: modelIdentifier,
+        modelDisplayName,
+        aspectRatio,
+        source: providerName,
+        chatId,
+        referenceIds: referenceFileIds,
+      });
+    } catch (error) {
+      result.debug?.log("image.save_failed", openAIErrorFields(error));
+      throw error;
+    }
 
     if (!record) {
+      result.debug?.log("image.save_failed", { reason: "missing_file_record" });
       failures.push({ index: result.index, error: "Failed to save generated image" });
       continue;
     }
 
     images.push(record);
+    result.debug?.log("image.saved", { fileId: record.id });
   }
 
+  batchDebug?.log("image.batch_finished", {
+    savedCount: images.length,
+    failedCount: failures.length,
+  });
   if (images.length === 0) {
     return c.json(
       { error: "All image generations failed", images, failures },
@@ -318,7 +352,12 @@ imagesRouter.post(
       );
     }
 
-    const { model, error: modelError } = resolveVisionModel(modelId);
+    const {
+      model,
+      debug,
+      isOpenAI,
+      error: modelError,
+    } = resolveVisionModel(modelId, "reverse_prompt");
     if (modelError) {
       return c.json({ error: modelError }, HTTP_STATUS.BAD_REQUEST);
     }
@@ -331,7 +370,7 @@ imagesRouter.post(
     }
 
     try {
-      const { text } = await generateText({
+      const { text, finishReason, usage } = await generateText({
         model,
         system: buildReversePromptSystemPrompt(length),
         messages: [
@@ -345,9 +384,15 @@ imagesRouter.post(
         ],
         maxTokens: 2000,
       });
+      debug?.log("response.finished", {
+        finishReason,
+        usage: openAIUsageFields(usage),
+        answerPreview: debug.preview(text),
+      });
       return c.json({ prompt: text.trim() });
     } catch (error) {
-      console.error("Reverse prompt failed:", error);
+      console.error("Reverse prompt failed:", isOpenAI ? openAIErrorFields(error) : error);
+      debug?.log("response.error", openAIErrorFields(error));
       return c.json({ error: "Reverse prompt failed. Please try again." }, HTTP_STATUS.BAD_GATEWAY);
     }
   }
@@ -367,21 +412,32 @@ imagesRouter.post(
       return c.json({ error: "modelId is required" }, HTTP_STATUS.BAD_REQUEST);
     }
 
-    const { model, error: modelError } = resolveVisionModel(modelId);
+    const {
+      model,
+      debug,
+      isOpenAI,
+      error: modelError,
+    } = resolveVisionModel(modelId, "enhance_prompt");
     if (modelError) {
       return c.json({ error: modelError }, HTTP_STATUS.BAD_REQUEST);
     }
 
     try {
-      const { text } = await generateText({
+      const { text, finishReason, usage } = await generateText({
         model,
         system: ENHANCE_PROMPT_SYSTEM_PROMPT,
         messages: [{ role: "user", content: prompt.trim() }],
         maxTokens: 1500,
       });
+      debug?.log("response.finished", {
+        finishReason,
+        usage: openAIUsageFields(usage),
+        answerPreview: debug.preview(text),
+      });
       return c.json({ prompt: text.trim() });
     } catch (error) {
-      console.error("Prompt enhancement failed:", error);
+      console.error("Prompt enhancement failed:", isOpenAI ? openAIErrorFields(error) : error);
+      debug?.log("response.error", openAIErrorFields(error));
       return c.json(
         { error: "Prompt enhancement failed. Please try again." },
         HTTP_STATUS.BAD_GATEWAY

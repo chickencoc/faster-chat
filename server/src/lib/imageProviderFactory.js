@@ -1,4 +1,5 @@
 import { ASPECT_RATIO_SIZES, openAiSizeTable } from "@faster-chat/shared";
+import { openAIUsageFields } from "./openAIDebug.js";
 
 function toDataUrl(reference) {
   return `data:${reference.mimeType};base64,${reference.buffer.toString("base64")}`;
@@ -9,7 +10,7 @@ export async function generateImageForProvider(providerName, apiKey, options) {
 
   switch (providerName) {
     case "openai":
-      return generateWithOpenAI(apiKey, { prompt, aspectRatio, model, references, complexity });
+      return generateWithOpenAI(apiKey, options);
 
     case "google":
       return generateWithGoogle(apiKey, { prompt, aspectRatio, model, references });
@@ -29,13 +30,30 @@ export async function generateImageForProvider(providerName, apiKey, options) {
 }
 
 async function generateWithOpenAI(apiKey, options) {
-  const { prompt, aspectRatio, model = "gpt-image-2.6-flare", references, complexity } = options;
+  const {
+    prompt,
+    aspectRatio,
+    model = "gpt-image-2.6-flare",
+    references,
+    complexity,
+    debug,
+  } = options;
 
   const size = openAiSizeTable(model)[aspectRatio];
   if (!size) {
     throw new Error(`Aspect ratio ${aspectRatio} not supported by ${model}`);
   }
 
+  const send = (url, init) => {
+    if (!debug) return fetch(url, init);
+    return debug.fetch(url, init, (preview) => ({
+      model,
+      size,
+      complexity,
+      referenceCount: references?.length ?? 0,
+      promptPreview: preview(prompt),
+    }));
+  };
   let response;
   if (references) {
     const form = new FormData();
@@ -55,13 +73,13 @@ async function generateWithOpenAI(apiKey, options) {
         `reference.${reference.mimeType.split("/")[1] || "png"}`
       );
     }
-    response = await fetch("https://api.openai.com/v1/images/edits", {
+    response = await send("https://api.openai.com/v1/images/edits", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
     });
   } else {
-    response = await fetch("https://api.openai.com/v1/images/generations", {
+    response = await send("https://api.openai.com/v1/images/generations", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -82,25 +100,27 @@ async function generateWithOpenAI(apiKey, options) {
 
   const data = await response.json();
   if (!response.ok) {
+    debug?.log("response.finished", { status: response.status, errorCode: data.error?.code });
     throw new Error(data.error?.message || "OpenAI generation failed");
   }
 
   const base64Data = data.data?.[0]?.b64_json;
   if (!base64Data) {
+    debug?.log("response.finished", { status: response.status, errorCode: "missing_image" });
     throw new Error("No image in response");
   }
 
   const buffer = Buffer.from(base64Data, "base64");
+  debug?.log("response.finished", {
+    status: response.status,
+    imageCount: data.data.length,
+    bytes: buffer.byteLength,
+    usage: openAIUsageFields(data.usage),
+  });
   return {
     buffer,
     mimeType: "image/png",
-    ...(data.usage && {
-      usage: {
-        inputTokens: data.usage.input_tokens,
-        outputTokens: data.usage.output_tokens,
-        totalTokens: data.usage.total_tokens,
-      },
-    }),
+    ...(data.usage && { usage: data.usage }),
   };
 }
 

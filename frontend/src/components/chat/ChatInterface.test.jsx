@@ -1,9 +1,13 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
-import { render, waitFor, act } from "@testing-library/preact";
+import { render, waitFor, act, fireEvent } from "@testing-library/preact";
 import ChatInterface from "@/components/chat/ChatInterface";
 import { toast } from "sonner";
 
 const mockCreateMessage = vi.fn(async () => ({}));
+const mockSubmitMessage = vi.fn(async ({ generateImage }) => {
+  generateImage?.({ id: "image-request", createdAt: 123 });
+  return true;
+});
 const mockGenerate = vi.fn((vars) => {
   mockGenerate.lastVars = vars;
 });
@@ -15,6 +19,8 @@ let imageModels = [];
 let imageMode;
 let lastUsedModels;
 let modelSelectorProps;
+let autoScroll;
+let messages;
 const rememberModel = vi.fn();
 
 vi.mock("sonner", () => ({
@@ -33,7 +39,7 @@ vi.mock("@/state/useUiState", () => ({
       setImageAspectRatio: vi.fn(),
       imageCount: 3,
       setImageCount: vi.fn(),
-      autoScroll: false,
+      autoScroll,
       webSearchEnabled: false,
       toggleWebSearch: vi.fn(),
       setWebSearchEnabled: vi.fn(),
@@ -48,7 +54,7 @@ vi.mock("@/hooks/useChat", () => ({
   useChat: (options) => {
     chatOptions = options;
     return {
-      messages: [],
+      messages,
       input: "",
       inputFiles: [],
       appendFiles: vi.fn(),
@@ -56,7 +62,7 @@ vi.mock("@/hooks/useChat", () => ({
       clearFiles: vi.fn(),
       handleInputChange: vi.fn(),
       handleSubmit: vi.fn(),
-      submitMessage: vi.fn(),
+      submitMessage: mockSubmitMessage,
       error: null,
       clearError: vi.fn(),
       isLoading: false,
@@ -158,6 +164,8 @@ describe("ChatInterface image generation", () => {
     modelSelectorProps = null;
     lastUsedModels = {};
     mockGenerate.lastVars = null;
+    autoScroll = false;
+    messages = [];
   });
 
   test("uses the enabled default model for requests when the stored model is unavailable", () => {
@@ -183,6 +191,43 @@ describe("ChatInterface image generation", () => {
       bounds.mockRestore();
     }
     expect(root.getPropertyValue("--chat-toast-bottom")).toBe("");
+  });
+
+  test("keeps the reader's scroll position until they return to the bottom", () => {
+    autoScroll = true;
+    const { getByTestId, rerender } = render(<ChatInterface chatId="existing-chat" />);
+    const scroller = getByTestId("message-list").closest(".overflow-y-scroll");
+    let scrollHeight = 1000;
+    let scrollTop = 0;
+    Object.defineProperties(scroller, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => scrollHeight },
+      scrollTop: {
+        get: () => scrollTop,
+        set: (value) => {
+          scrollTop = Math.min(value, scrollHeight - scroller.clientHeight);
+        },
+      },
+    });
+
+    function stream(text, height) {
+      scrollHeight = height;
+      messages = [{ id: "answer", role: "assistant", parts: [{ type: "text", text }] }];
+      rerender(<ChatInterface chatId="existing-chat" />);
+    }
+
+    stream("First part", 1000);
+    expect(scroller.scrollTop).toBe(600);
+
+    scroller.scrollTop = 300;
+    fireEvent.scroll(scroller);
+    stream("First part, with more text", 1050);
+    expect(scroller.scrollTop).toBe(300);
+
+    scroller.scrollTop = 650;
+    fireEvent.scroll(scroller);
+    stream("First part, with more text and another line", 1100);
+    expect(scroller.scrollTop).toBe(700);
   });
 
   test("uses the current user's last model ahead of the administrator default", () => {
@@ -253,6 +298,7 @@ describe("ChatInterface image generation", () => {
       model: "flux",
       aspectRatio: "1:1",
       numImages: 3,
+      replyTo: { id: "image-request", createdAt: 123 },
     });
     expect(rememberModel).toHaveBeenCalledWith(7, "image", "flux");
 
@@ -268,10 +314,11 @@ describe("ChatInterface image generation", () => {
       mockGenerate.lastVars
     );
 
-    await waitFor(() => expect(mockCreateMessage).toHaveBeenCalledTimes(2));
-    const assistantCall = mockCreateMessage.mock.calls[1][0];
+    await waitFor(() => expect(mockCreateMessage).toHaveBeenCalledTimes(1));
+    const assistantCall = mockCreateMessage.mock.calls[0][0];
     expect(assistantCall.chatId).toBe("chat-1");
     expect(assistantCall.message.role).toBe("assistant");
+    expect(assistantCall.message.replyTo).toEqual(mockGenerate.lastVars.replyTo);
     expect(assistantCall.message.fileIds).toEqual(["f1", "f2", "f3"]);
     expect(toast.success).toHaveBeenCalled();
   });
@@ -287,8 +334,8 @@ describe("ChatInterface image generation", () => {
       mockGenerate.lastVars
     );
 
-    await waitFor(() => expect(mockCreateMessage).toHaveBeenCalledTimes(2));
-    const assistantCall = mockCreateMessage.mock.calls[1][0];
+    await waitFor(() => expect(mockCreateMessage).toHaveBeenCalledTimes(1));
+    const assistantCall = mockCreateMessage.mock.calls[0][0];
     expect(assistantCall.message.fileIds).toEqual(["f1"]);
     expect(toast.warning).toHaveBeenCalledWith("1 of 2 images generated");
   });
@@ -298,8 +345,8 @@ describe("ChatInterface image generation", () => {
 
     imageGenHookOptions.onError(new Error("All image generations failed"));
 
-    expect(mockCreateMessage).toHaveBeenCalledTimes(1);
-    expect(mockCreateMessage.mock.calls[0][0].message.role).toBe("user");
+    expect(mockSubmitMessage).toHaveBeenCalledTimes(1);
+    expect(mockCreateMessage).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith("All image generations failed");
   });
 
@@ -317,8 +364,11 @@ describe("ChatInterface image generation", () => {
     await submitImage("make it a watercolor", [{ id: "ref-1" }, { id: "ref-2" }]);
 
     expect(mockGenerate.lastVars.referenceFileIds).toEqual(["ref-1", "ref-2"]);
-    const userCall = mockCreateMessage.mock.calls[0][0];
-    expect(userCall.message.content).toBe("[Image Edit] make it a watercolor");
+    expect(mockSubmitMessage.mock.calls[0][0]).toMatchObject({
+      content: "[Image Edit] make it a watercolor",
+      fileIds: ["ref-1", "ref-2"],
+      metadata: { imageRequest: { model: "flux", numImages: 3 } },
+    });
     expect(typeof inputAreaProps.onClearFiles).toBe("function");
   });
 
@@ -326,7 +376,6 @@ describe("ChatInterface image generation", () => {
     await submitImage("a cube");
 
     expect(mockGenerate.lastVars.referenceFileIds).toBeUndefined();
-    const userCall = mockCreateMessage.mock.calls[0][0];
-    expect(userCall.message.content).toBe("[Image Generation] a cube");
+    expect(mockSubmitMessage.mock.calls[0][0].content).toBe("[Image Generation] a cube");
   });
 });

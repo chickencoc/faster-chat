@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { FILE_DOWNLOAD_POLICIES, getMimeFromExtension } from "@faster-chat/shared";
 import { dbUtils } from "./db.js";
+import { openAIErrorFields } from "./openAIDebug.js";
 import {
   FILE_CONFIG,
   calculateFileHash,
@@ -18,7 +19,9 @@ const CONTAINER_ID_PATTERN = /^cntr_[a-z0-9_-]+$/i;
 async function readFileBytes(response) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error(`OpenAI file download returned HTTP ${response.status}`);
+    throw Object.assign(new Error(`OpenAI file download returned HTTP ${response.status}`), {
+      status: response.status,
+    });
   }
 
   const reader = response.body.getReader();
@@ -73,7 +76,14 @@ async function saveFile({ userId, chatId, filename, buffer }) {
   }
 }
 
-export function createGeneratedFileTransform({ userId, chatId, apiKey, fileIds, onFailure }) {
+export function createGeneratedFileTransform({
+  userId,
+  chatId,
+  apiKey,
+  fileIds,
+  onFailure,
+  debug,
+}) {
   const seen = new Set();
   return () =>
     new TransformStream({
@@ -96,12 +106,13 @@ export function createGeneratedFileTransform({ userId, chatId, apiKey, fileIds, 
           return;
         }
         seen.add(key);
+        const download = debug?.child({ operation: "container_file" });
 
         try {
           if (!CONTAINER_ID_PATTERN.test(containerId) || !FILE_ID_PATTERN.test(fileId)) {
             throw new Error("Invalid OpenAI container file reference");
           }
-          const response = await fetch(
+          const response = await (download?.fetch ?? fetch)(
             `https://api.openai.com/v1/containers/${containerId}/files/${fileId}/content`,
             {
               headers: { Authorization: `Bearer ${apiKey}` },
@@ -110,14 +121,18 @@ export function createGeneratedFileTransform({ userId, chatId, apiKey, fileIds, 
             }
           );
           const buffer = await readFileBytes(response);
+          download?.log("file.received", { bytes: buffer.byteLength });
           const filename = sanitizeFilename(
             path.posix.basename(
               part.filename.replaceAll("\\", "/").replace(/[\x00-\x1f\x7f]/g, "_")
             )
           );
-          fileIds.push(await saveFile({ userId, chatId, filename, buffer }));
+          const savedFileId = await saveFile({ userId, chatId, filename, buffer });
+          fileIds.push(savedFileId);
+          download?.log("file.saved", { fileId: savedFileId });
         } catch (error) {
-          console.warn("Could not save generated file:", error.message);
+          console.warn("Could not save generated file:", openAIErrorFields(error));
+          download?.log("file.failed", openAIErrorFields(error));
           onFailure();
         }
       },

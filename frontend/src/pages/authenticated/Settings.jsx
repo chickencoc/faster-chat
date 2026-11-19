@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "preact/compat";
+import { useQuery } from "@tanstack/react-query";
 import { useAuthState } from "@/state/useAuthState";
 import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { FontSelector } from "@/components/settings/FontSelector";
@@ -6,10 +7,12 @@ import { ThemeSelector } from "@/components/settings/ThemeSelector";
 import { useThemeStore } from "@/state/useThemeStore";
 import { Switch } from "@/components/ui/Switch";
 import AccountEmail from "@/components/settings/AccountEmail";
+import { apiFetch } from "@/lib/api";
 import { KEYBOARD_SHORTCUTS } from "@faster-chat/shared";
 import { LayoutGrid, Keyboard } from "lucide-preact";
 
 const MemorySection = lazy(() => import("@/components/settings/MemorySection"));
+const tokenFormat = new Intl.NumberFormat("en-US");
 
 const KeyboardShortcut = ({ keys, label }) => (
   <div className="flex items-center justify-between py-2">
@@ -28,11 +31,25 @@ const KeyboardShortcut = ({ keys, label }) => (
 
 const Settings = () => {
   const { user } = useAuthState();
+  const { data: usage, error: usageError } = useQuery({
+    queryKey: ["account-token-usage", user?.id],
+    queryFn: () => apiFetch("/api/settings/usage"),
+    enabled: user?.id != null,
+    staleTime: 0,
+  });
   const { returnToChat, isReturning } = useReturnToChat();
   const showCodeLineNumbers = useThemeStore((state) => state.showCodeLineNumbers);
   const setShowCodeLineNumbers = useThemeStore((state) => state.setShowCodeLineNumbers);
   const showTokenStats = useThemeStore((state) => state.showTokenStats);
   const setShowTokenStats = useThemeStore((state) => state.setShowTokenStats);
+  const usageItems = usage
+    ? [
+        ["Total Token Usage", "All time", tokenFormat.format(usage.allTime.totalTokens)],
+        ["Total Token Usage", "Last 7 days", tokenFormat.format(usage.lastWeek.totalTokens)],
+        ["Most Used Model", "All time", usage.allTime.mostUsedModel ?? "—"],
+        ["Most Used Model", "Last 7 days", usage.lastWeek.mostUsedModel ?? "—"],
+      ]
+    : [];
 
   return (
     <div className="bg-theme-canvas flex h-full flex-col">
@@ -81,6 +98,30 @@ const Settings = () => {
                   </span>
                 </p>
               </div>
+            </div>
+            <div className="border-theme-surface-strong mt-5 border-t pt-4">
+              <h3 className="text-theme-text-muted mb-2 text-sm font-medium">Usage</h3>
+              {usage ? (
+                <dl className="border-theme-surface-strong grid grid-cols-2 overflow-hidden rounded-xl border text-center sm:grid-cols-4">
+                  {usageItems.map(([label, period, value]) => (
+                    <div
+                      key={`${label}/${period}`}
+                      className="border-theme-surface-strong flex min-w-0 flex-col border-t p-3 even:border-l nth-[-n+2]:border-t-0 sm:border-t-0 sm:not-first:border-l">
+                      <dt className="text-theme-text-muted text-xs">
+                        {label}
+                        <span className="mt-0.5 block">{period}</span>
+                      </dt>
+                      <dd className="text-theme-text order-first mb-1 text-sm font-semibold wrap-anywhere tabular-nums">
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p role="status" className="text-theme-text-muted text-sm">
+                  {usageError ? "Token usage is unavailable." : "Loading token usage…"}
+                </p>
+              )}
             </div>
           </div>
 

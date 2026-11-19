@@ -1,6 +1,7 @@
 import { wrapLanguageModel, generateText } from "ai";
 import { MEMORY_EXTRACTION_MAX_FACTS_PER_TURN } from "@faster-chat/shared";
 import { getModelInstance } from "./providerFactory.js";
+import { openAIErrorFields, openAIUsageFields } from "./openAIDebug.js";
 
 export const MEMORY_EXTRACTION_PROMPT = `Extract factual information about the user from this conversation. Return ONLY a JSON array of short factual strings. Focus on: preferences, personal details, projects, technical stack, communication style, and stated goals. If nothing worth remembering, return an empty array []. Do not include conversation-specific details that won't be relevant in future conversations. Examples: ["prefers Python over JavaScript", "works on a project called FasterChat", "uses Arch Linux", "name is Mike"]. Return ONLY the JSON array, no other text.`;
 
@@ -72,9 +73,10 @@ export async function extractMemories({
   userId,
   chatId,
   dbUtils,
+  debug,
 }) {
   try {
-    const { text } = await generateText({
+    const { text, usage, finishReason } = await generateText({
       model,
       messages: [
         { role: "system", content: MEMORY_EXTRACTION_PROMPT },
@@ -85,6 +87,13 @@ export async function extractMemories({
       ],
       maxTokens: 1000,
     });
+    if (debug?.requested) {
+      debug.log("response.finished", {
+        finishReason,
+        usage: openAIUsageFields(usage),
+        answerPreview: debug.preview(text),
+      });
+    }
 
     const cleaned = text
       .trim()
@@ -97,14 +106,16 @@ export async function extractMemories({
       const cappedFacts = validFacts.slice(0, MEMORY_EXTRACTION_MAX_FACTS_PER_TURN);
       if (cappedFacts.length > 0) {
         dbUtils.upsertMemories(userId, cappedFacts, chatId);
+        if (debug?.requested) debug.log("memory.saved", { count: cappedFacts.length });
       }
     }
   } catch (err) {
-    console.warn("Memory extraction failed:", err.message);
+    console.warn("Memory extraction failed:", openAIErrorFields(err));
+    if (debug?.requested) debug.log("memory.failed", openAIErrorFields(err));
   }
 }
 
-export function getExtractionModel(dbUtils, decryptApiKey) {
+export function getExtractionModel(dbUtils, decryptApiKey, debug) {
   try {
     const modelId = dbUtils.getSetting("memory_extraction_model");
     if (!modelId) {
@@ -116,9 +127,9 @@ export function getExtractionModel(dbUtils, decryptApiKey) {
       return null;
     }
 
-    return getModelInstance(modelRecord, decryptApiKey);
+    return getModelInstance(modelRecord, decryptApiKey, debug);
   } catch (err) {
-    console.warn("Failed to get extraction model:", err.message);
+    console.warn("Failed to get extraction model:", openAIErrorFields(err));
     return null;
   }
 }

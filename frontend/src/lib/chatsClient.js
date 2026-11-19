@@ -81,6 +81,13 @@ export const chatsClient = {
     });
   },
 
+  async reviseMessage(chatId, messageId, revision) {
+    return chatsFetch(`/${chatId}/messages/${messageId}`, {
+      method: "PATCH",
+      body: JSON.stringify(revision),
+    });
+  },
+
   async pinChat(chatId) {
     return chatsFetch(`/${chatId}/pin`, {
       method: "POST",

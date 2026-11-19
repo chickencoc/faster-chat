@@ -6,17 +6,41 @@ import {
   seedMemberUser,
   makeRequest,
 } from "./helpers.js";
+import { dbUtils } from "../lib/db.js";
 
 describe("settings routes", () => {
-  let app, adminCookie, memberCookie;
+  let app, adminCookie, memberCookie, adminId, memberId;
 
   beforeAll(async () => {
     resetDatabase();
     app = createTestApp();
     const admin = await seedAdminUser(app);
     adminCookie = admin.cookie;
+    adminId = admin.user.id;
     const member = await seedMemberUser(app, adminCookie);
     memberCookie = member.cookie;
+    memberId = member.user.id;
+  });
+
+  test("reports all-time and weekly usage for the authenticated account only", async () => {
+    const now = Date.now();
+    const entries = [
+      [memberId, "older-model", 100, now - 7 * 86400000],
+      [memberId, "recent-model", 30, now - 6 * 86400000],
+      [memberId, "recent-model", 20, now],
+      [adminId, "admin-only-model", 1000, now],
+    ];
+    for (const [userId, model, tokens, date] of entries) {
+      dbUtils.recordOpenAIChatRequest(userId, model, date);
+      dbUtils.addOpenAIUsage(userId, model, { totalTokens: tokens }, date);
+    }
+    expect((await makeRequest(app, "GET", "/api/settings/usage")).status).toBe(401);
+    const res = await makeRequest(app, "GET", "/api/settings/usage", { cookie: memberCookie });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      allTime: { totalTokens: 150, mostUsedModel: "older-model" },
+      lastWeek: { totalTokens: 50, mostUsedModel: "recent-model" },
+    });
   });
 
   describe("GET /api/settings", () => {

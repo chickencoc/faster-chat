@@ -68,6 +68,9 @@ TRUST_PROXY=true
 APP_URL=[need domain]
 DATABASE_URL=sqlite://./data/chat.db
 
+# Set to 1 for OpenAI request tracing with short prompt and answer previews.
+OPENAI_DEBUG=0
+
 # The encryption key is generated on the first start.
 # Configure provider API keys in Admin > Providers.
 `

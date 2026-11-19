@@ -1,4 +1,5 @@
-import { extractTextContent } from "@/lib/messageUtils";
+import { toCanonicalMessage } from "@/lib/messageShape";
+import { toast } from "sonner";
 import { useRef, useState } from "preact/hooks";
 import { useChatPersistence } from "./useChatPersistence";
 import { useChatStream } from "./useChatStream";
@@ -14,6 +15,7 @@ export function useChat({
   const [input, setInput] = useState("");
   const [inputFiles, setInputFiles] = useState([]);
   const [isStarting, setIsStarting] = useState(false);
+  const [unsaved, setUnsaved] = useState([]);
   const pendingSend = useRef(null);
 
   const {
@@ -23,6 +25,7 @@ export function useChat({
     isChatError,
     isSaving,
     saveUserMessage,
+    reviseUserMessage,
     refreshMessages,
   } = useChatPersistence(chatId);
 
@@ -35,35 +38,68 @@ export function useChat({
     memoryEnabled,
     persistedMessages,
     generationId: chat?.generationId,
+    generationModel: chat?.generationModel,
+    generationReplacesMessageId: chat?.generationReplacesMessageId,
     refreshMessages,
   });
 
-  async function submitMessage({ content, fileIds = [] }) {
+  async function submitMessage({ content, fileIds = [], metadata, target, generateImage }) {
     const trimmedContent = content.trim();
-    if (!trimmedContent && fileIds.length === 0) return;
-    if (!chatId || pendingSend.current || stream.isStreaming || isSaving) return;
+    if (!trimmedContent && fileIds.length === 0) return false;
+    if (!chatId || pendingSend.current || stream.isStreaming || isSaving) return false;
 
     const pending = { cancelled: false };
     pendingSend.current = pending;
     setIsStarting(true);
-    const messageId = crypto.randomUUID();
-    const createdAt = Date.now();
-    setInput("");
-    setInputFiles([]);
+    const lastStored = persistedMessages?.at(-1);
+    const outgoing = {
+      id: target?.unsaved ? target.id : crypto.randomUUID(),
+      content: trimmedContent,
+      fileIds,
+      createdAt: Date.now(),
+      model: generateImage ? undefined : model,
+      metadata,
+    };
+    if (!target) {
+      setInput("");
+      setInputFiles([]);
+    }
     stream.clearError();
 
     try {
-      await saveUserMessage(
-        { id: messageId, content: trimmedContent, fileIds, createdAt, model },
-        chatId
-      );
-      if (!pending.cancelled) {
-        const sending = stream.send({ id: messageId, content: trimmedContent, fileIds, createdAt });
-        setIsStarting(false);
-        await sending;
+      const history = target ? await reviseUserMessage(target, trimmedContent) : null;
+      let saved;
+      if (history) {
+        saved = history.at(-1);
+      } else {
+        try {
+          saved = await saveUserMessage(outgoing, chatId);
+        } catch (error) {
+          const failed = {
+            ...toCanonicalMessage({ ...outgoing, role: "user" }),
+            createdAt: target?.createdAt ?? outgoing.createdAt,
+            unsaved: true,
+            after: target
+              ? target.after
+              : lastStored
+                ? { id: lastStored.id, createdAt: lastStored.createdAt }
+                : null,
+          };
+          setUnsaved((old) => [...old.filter((msg) => msg.id !== failed.id), failed]);
+          throw error;
+        }
       }
+      if (target) setUnsaved((old) => old.filter((msg) => msg.createdAt < target.createdAt));
+      if (pending.cancelled) return true;
+      setIsStarting(false);
+      if (generateImage) generateImage({ id: saved.id, createdAt: saved.createdAt });
+      else if (history) await stream.answerFromHistory(history);
+      else await stream.send({ ...outgoing, createdAt: saved?.createdAt ?? outgoing.createdAt });
+      return true;
     } catch (err) {
-      console.error("Failed to send message", err);
+      toast.error(err.message || "Could not send message");
+      if (err.status === 409) await refreshMessages();
+      return false;
     } finally {
       pendingSend.current = null;
       setIsStarting(false);
@@ -94,7 +130,12 @@ export function useChat({
   const clearFiles = () => setInputFiles([]);
 
   return {
-    messages: stream.messages,
+    messages: unsaved.length
+      ? [
+          ...stream.messages,
+          ...unsaved.filter((item) => !stream.messages.some((msg) => msg.id === item.id)),
+        ].sort((a, b) => a.createdAt - b.createdAt)
+      : stream.messages,
     input,
     setInput,
     inputFiles,

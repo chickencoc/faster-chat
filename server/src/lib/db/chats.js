@@ -218,6 +218,68 @@ export function createChatUtils({ db }) {
       };
     },
 
+    reviseUserMessage(
+      chatId,
+      userId,
+      messageId,
+      { content, expectedLastId, expectedLastCreatedAt, expectedCreatedAt, restore }
+    ) {
+      return db
+        .transaction(() => {
+          const find = db.prepare(
+            "SELECT rowid, role, created_at FROM messages WHERE id = ? AND chat_id = ? AND user_id = ?"
+          );
+          const target = find.get(messageId, chatId, userId);
+          if ((!target && !restore) || (target && target.role !== "user")) return { missing: true };
+          const latest = this.getLatestMessage(chatId, userId);
+          if (
+            (target && target.created_at !== expectedCreatedAt) ||
+            latest?.id !== expectedLastId ||
+            latest.created_at !== expectedLastCreatedAt
+          ) {
+            return { conflict: true };
+          }
+          const files = target ? getMessageFileIds([messageId])[messageId] : restore.fileIds;
+          if (!content.trim() && !files?.length) return { empty: true };
+          let boundary = target;
+          if (!target && restore.after) {
+            boundary = find.get(restore.after.id, chatId, userId);
+            if (boundary?.created_at !== restore.after.createdAt) return { conflict: true };
+          }
+          if (boundary) {
+            db.prepare(
+              "DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND (created_at, rowid) > (?, ?)"
+            ).run(chatId, userId, boundary.created_at, boundary.rowid);
+          } else {
+            db.prepare("DELETE FROM messages WHERE chat_id = ? AND user_id = ?").run(
+              chatId,
+              userId
+            );
+          }
+          if (target) {
+            db.prepare("UPDATE messages SET content = ?, created_at = ? WHERE id = ?").run(
+              content,
+              Math.max(Date.now(), target.created_at + 1),
+              messageId
+            );
+          } else {
+            this.createMessage(
+              messageId,
+              chatId,
+              userId,
+              "user",
+              content,
+              restore.model,
+              files,
+              restore.metadata
+            );
+          }
+          this.updateChatTimestamp(chatId);
+          return { updated: true };
+        })
+        .immediate();
+    },
+
     deleteMessageByUser(messageId, userId, chatId) {
       const stmt = db.prepare("DELETE FROM messages WHERE id = ? AND user_id = ? AND chat_id = ?");
       const result = stmt.run(messageId, userId, chatId);
@@ -239,7 +301,7 @@ export function createChatUtils({ db }) {
     getLatestMessage(chatId, userId) {
       return db
         .prepare(
-          "SELECT id, role FROM messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
+          "SELECT id, role, created_at FROM messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
         )
         .get(chatId, userId);
     },

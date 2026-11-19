@@ -1,4 +1,5 @@
 import { describe, test, expect, afterEach } from "bun:test";
+import { createOpenAIDebug } from "../lib/openAIDebug.js";
 
 const { generateImageForProvider } = await import("../lib/imageProviderFactory.js?real");
 
@@ -103,10 +104,50 @@ describe("generateImageForProvider", () => {
   describe("openai", () => {
     const b64Response = { data: [{ b64_json: Buffer.from("img").toString("base64") }] };
 
+    test("traces multipart edits and redacts a key pasted into the prompt", async () => {
+      const calls = stubFetchRaw(200, b64Response);
+      const originalDebug = process.env.OPENAI_DEBUG;
+      const originalInfo = console.info;
+      const logs = [];
+      const apiKey = "fixture-key-123";
+      process.env.OPENAI_DEBUG = "1";
+      console.info = (line) => logs.push(line);
+      try {
+        await generateImageForProvider("openai", apiKey, {
+          prompt: `${apiKey} private prompt`,
+          aspectRatio: "1:1",
+          references: [ref("private image")],
+          debug: createOpenAIDebug({ operation: "image_edit" }),
+        });
+        expect(calls[0].body.get("prompt")).toBe(`${apiKey} private prompt`);
+        const [request, headers, finished] = logs.map(JSON.parse);
+        expect(request).toMatchObject({
+          event: "http.request",
+          path: "/v1/images/edits",
+          referenceCount: 1,
+          authorization: "[API key]",
+          promptPreview: "[API key] ...",
+        });
+        expect(headers).toMatchObject({ event: "http.headers", status: 200 });
+        expect(finished).toMatchObject({ event: "response.finished", imageCount: 1, bytes: 3 });
+        expect(logs.join("\n")).not.toContain(apiKey);
+        expect(logs.join("\n")).not.toContain("private");
+      } finally {
+        console.info = originalInfo;
+        if (originalDebug === undefined) delete process.env.OPENAI_DEBUG;
+        else process.env.OPENAI_DEBUG = originalDebug;
+      }
+    });
+
     test("defaults to GPT Image 2.6 Flare and generates a widescreen PNG", async () => {
       const calls = stubFetch(200, {
         ...b64Response,
-        usage: { input_tokens: 10, output_tokens: 70, total_tokens: 80 },
+        usage: {
+          input_tokens: 10,
+          output_tokens: 70,
+          total_tokens: 80,
+          input_tokens_details: { text_tokens: 10, image_tokens: 0 },
+        },
       });
 
       const result = await generateImageForProvider("openai", "key", {
@@ -124,7 +165,12 @@ describe("generateImageForProvider", () => {
       });
       expect(result.buffer.toString()).toBe("img");
       expect(result.mimeType).toBe("image/png");
-      expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 70, totalTokens: 80 });
+      expect(result.usage).toEqual({
+        input_tokens: 10,
+        output_tokens: 70,
+        total_tokens: 80,
+        input_tokens_details: { text_tokens: 10, image_tokens: 0 },
+      });
     });
 
     test("gpt-image maps 3:2 to 1536x1024 without response_format", async () => {

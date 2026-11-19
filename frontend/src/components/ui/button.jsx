@@ -34,11 +34,11 @@ const styles = {
     // Inner highlight shadow
     "after:shadow-[shadow:inset_0_1px_theme(colors.white/15%)]",
     // White overlay on hover
-    "after:data-[active]:bg-[var(--btn-hover-overlay)] after:data-[hover]:bg-[var(--btn-hover-overlay)]",
+    "data-[active]:after:bg-[var(--btn-hover-overlay)] data-[hover]:after:bg-[var(--btn-hover-overlay)]",
     // Dark mode: `after` layer expands to cover entire button
     "dark:after:-inset-px dark:after:rounded-xl",
     // Disabled
-    "before:data-[disabled]:shadow-none after:data-[disabled]:shadow-none",
+    "data-[disabled]:before:shadow-none data-[disabled]:after:shadow-none",
   ],
   outline: [
     // Base

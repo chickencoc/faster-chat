@@ -1,0 +1,381 @@
+
+
+
+
+
+# OpenAI API Tool 비용 추정 가이드
+
+대상 Tool:
+- Web Search
+- Image Generation
+
+이미지 모델:
+- `gpt-image-2.6-flare`
+- `gpt-image-2.6-sunburst`
+
+기준: 2026-11-14, USD
+
+기본 LLM의 입력/출력 토큰 비용은 계산 대상에서 제외한다.
+
+---
+
+## 1. 전체 Tool 비용 계산
+
+Tool Cost =
+    Web Search Cost
+  + Image Generation Cost
+
+각 Tool의 사용량과 단가를 이용해 대략적인 비용을 계산한다.
+
+---
+
+## 2. Web Search
+
+### 2.1 종류별 단가
+
+| Tool | 적용 대상 | 1회 비용 |
+|---|---|---:|
+| `web_search` | 일반 | $0.010 |
+| `web_search_preview` | 추론 모델 | $0.010 |
+| `web_search_preview` | 비추론 모델 | $0.025 |
+
+추가 사항:
+- `web_search`는 현재 권장되는 Tool이다.
+- `web_search_preview`는 이전 버전이다.
+- `web_search_preview`는 사용하는 모델에 따라 요금이 달라진다.
+- 일반 `web_search`에서는 검색 콘텐츠 토큰 비용이 별도로 발생할 수 있다.
+- Preview 비추론 모델의 검색 콘텐츠 토큰 비용은 무료이다.
+
+### 2.2 사용량 확인
+
+Responses API 응답의 다음 필드를 사용한다.
+
+`response.tool_usage.web_search.num_requests`
+
+예시:
+
+```json
+{
+  "tool_usage": {
+    "web_search": {
+      "num_requests": 2
+    }
+  }
+}
+```
+
+`num_requests`는 과금 대상 검색 요청 수이다.
+
+### 2.3 비용 계산
+
+Web Search Cost =
+    num_requests × price_per_request
+
+예시:
+
+```python
+num_requests = 2
+price_per_request = 0.01
+
+web_cost = num_requests * price_per_request
+
+print(web_cost)  # $0.02
+```
+
+검색 Tool 호출 비용은 $0.02이다.
+
+검색 콘텐츠 토큰 비용은 위 금액에 포함되지 않는다.
+
+---
+
+## 3. Image Generation
+
+### 3.1 모델별 단가
+
+단위: USD / 1,000,000 Tokens
+
+| Token Type | Flare | Sunburst |
+|---|---:|---:|
+| Text Input | $5.00 | $5.00 |
+| Cached Text Input | $1.25 | $1.25 |
+| Image Input | $8.00 | $8.00 |
+| Cached Image Input | $2.00 | $2.00 |
+| Image Output | $30.00 | $30.00 |
+
+두 모델의 토큰 단가는 동일하다.
+
+다만 실제 생성에 사용하는 토큰 수는 모델, 이미지 크기,
+품질, 편집 방식에 따라 달라질 수 있다.
+
+### 3.2 토큰 종류
+
+**Text Input**
+- 이미지 생성 프롬프트에 사용된 텍스트 토큰
+
+**Image Input**
+- 이미지 편집이나 참조 이미지 입력에 사용된 토큰
+
+**Image Output**
+- 생성된 이미지에 사용된 출력 토큰
+
+**Cached Input**
+- 캐시가 적용되어 할인 단가로 계산되는 입력 토큰
+
+### 3.3 비용 계산 공식
+
+Image Cost =
+
+    (Text Input Tokens - Cached Text Tokens)
+        × 5.00 / 1,000,000
+
+  + Cached Text Tokens
+        × 1.25 / 1,000,000
+
+  + (Image Input Tokens - Cached Image Tokens)
+        × 8.00 / 1,000,000
+
+  + Cached Image Tokens
+        × 2.00 / 1,000,000
+
+  + Image Output Tokens
+        × 30.00 / 1,000,000
+
+캐시가 없다면 다음처럼 단순화할 수 있다.
+
+Image Cost =
+    (Text Input Tokens × 5.00
+    + Image Input Tokens × 8.00
+    + Image Output Tokens × 30.00)
+    / 1,000,000
+
+### 3.4 사용량 확인
+
+#### A. Images API 직접 호출
+
+`response.usage`
+
+예시:
+
+```python
+from openai import OpenAI
+
+client = OpenAI()
+
+response = client.images.generate(
+    model="gpt-image-2.6-flare",
+    prompt="A cute cat",
+    size="1024x1024"
+)
+
+print(response.usage)
+```
+
+확인할 필드:
+
+- `usage.input_tokens`
+- `usage.output_tokens`
+- `usage.input_tokens_details.text_tokens`
+- `usage.input_tokens_details.image_tokens`
+
+캐시 사용량이 제공된다면 함께 활용한다.
+
+#### B. Responses API + Image Generation Tool
+
+`response.tool_usage.image_gen`
+
+예시:
+
+```python
+response = client.responses.create(
+    model="gpt-5.4",
+    input="고양이 이미지를 생성해줘",
+    tools=[
+        {
+            "type": "image_generation",
+            "model": "gpt-image-2.6-sunburst"
+        }
+    ]
+)
+
+if response.tool_usage:
+    print(response.tool_usage.image_gen)
+```
+
+사용량 응답 예시:
+
+```json
+{
+  "tool_usage": {
+    "image_gen": {
+      "input_tokens": 1200,
+      "output_tokens": 5000,
+      "total_tokens": 6200,
+      "input_tokens_details": {
+        "text_tokens": 200,
+        "image_tokens": 1000
+      },
+      "output_tokens_details": {
+        "text_tokens": 0,
+        "image_tokens": 5000
+      }
+    }
+  }
+}
+```
+
+위 숫자는 설명을 위한 예시이다.
+
+주의:
+- `tool_usage`나 세부 토큰 정보는 생략될 수 있다.
+- 캐시 적용 여부가 확인되면 캐시 단가를 사용한다.
+- 이미지 모델별 사용량을 구분해서 계산하는 것이 좋다.
+
+### 3.5 계산 예시
+
+사용량:
+- Text Input: 200 Tokens
+- Image Input: 1,000 Tokens
+- Image Output: 5,000 Tokens
+- Cached Tokens: 0
+
+```python
+text_input = 200
+image_input = 1000
+image_output = 5000
+
+image_cost = (
+    text_input * 5.00
+    + image_input * 8.00
+    + image_output * 30.00
+) / 1_000_000
+
+print(image_cost)  # $0.159
+```
+
+| 항목 | 비용 |
+|---|---:|
+| Text Input | $0.001 |
+| Image Input | $0.008 |
+| Image Output | $0.150 |
+| Total | **$0.159** |
+
+---
+
+## 4. 통합 비용 계산 Python 예제
+
+```python
+# 단위: USD
+# 모델 토큰 단가: 100만 토큰 기준
+
+WEB_PRICING = {
+    "web_search": 0.01,
+    "web_search_preview_reasoning": 0.01,
+    "web_search_preview_non_reasoning": 0.025,
+}
+
+IMAGE_PRICING = {
+    "gpt-image-2.6-flare": {
+        "text_input": 5.00,
+        "cached_text_input": 1.25,
+        "image_input": 8.00,
+        "cached_image_input": 2.00,
+        "image_output": 30.00,
+    },
+    "gpt-image-2.6-sunburst": {
+        "text_input": 5.00,
+        "cached_text_input": 1.25,
+        "image_input": 8.00,
+        "cached_image_input": 2.00,
+        "image_output": 30.00,
+    }
+}
+
+
+def calculate_web_cost(
+    num_requests: int,
+    tool_type: str = "web_search"
+) -> float:
+    return (
+        num_requests
+        * WEB_PRICING[tool_type]
+    )
+
+
+def calculate_image_cost(
+    model: str,
+    text_tokens: int,
+    image_input_tokens: int,
+    image_output_tokens: int,
+    cached_text_tokens: int = 0,
+    cached_image_tokens: int = 0
+) -> float:
+
+    price = IMAGE_PRICING[model]
+
+    return (
+        (text_tokens - cached_text_tokens)
+        * price["text_input"]
+
+        + cached_text_tokens
+        * price["cached_text_input"]
+
+        + (image_input_tokens - cached_image_tokens)
+        * price["image_input"]
+
+        + cached_image_tokens
+        * price["cached_image_input"]
+
+        + image_output_tokens
+        * price["image_output"]
+    ) / 1_000_000
+
+
+# Web Search 2회
+web_cost = calculate_web_cost(
+    num_requests=2
+)
+
+# Image Generation 1회
+image_cost = calculate_image_cost(
+    model="gpt-image-2.6-sunburst",
+    text_tokens=200,
+    image_input_tokens=1000,
+    image_output_tokens=5000
+)
+
+total_cost = web_cost + image_cost
+
+print(f"Web Search: ${web_cost:.6f}")
+print(f"Image Generation: ${image_cost:.6f}")
+print(f"Total Tool Cost: ${total_cost:.6f}")
+```
+
+예상 결과:
+
+```text
+Web Search:       $0.020000
+Image Generation: $0.159000
+Total Tool Cost:  $0.179000
+```
+
+위 계산은 Web Search 콘텐츠 토큰 비용과
+기본 LLM 비용을 제외한 추정치이다.
+
+---
+
+## 5. Tool별 계산 기준 요약
+
+| Tool | 사용량 확인 위치 | 계산 기준 |
+|---|---|---|
+| Web Search | `tool_usage.web_search.num_requests` | 요청 수 × 호출 단가 |
+| Image Generation Tool | `tool_usage.image_gen` | 입력/출력 토큰 × 이미지 모델 단가 |
+| Images API 직접 호출 | `usage` | 입력/출력 토큰 × 이미지 모델 단가 |
+
+핵심 정리:
+
+1. Web Search는 검색 요청 수를 기준으로 계산한다.
+2. 이미지 생성은 Text Input, Image Input, Image Output 토큰을 각각 계산한다.
+3. 캐시 토큰은 일반 입력 토큰보다 낮은 단가를 적용한다.
+4. 기본 LLM 사용량과 Image Generation Tool 사용량은 구분한다.
+5. Web Search 콘텐츠 토큰 비용은 별도로 고려해야 하며, 이미 집계된 토큰을 중복 계산하면 안 된다.
+6. Tool 사용량이 누락되거나 세부 정보가 없는 경우 정확한 금액 대신 추정치로 처리한다.

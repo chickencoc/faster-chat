@@ -6,19 +6,28 @@ import { useUiState } from "@/state/useUiState";
 import PromptToolsModal from "@/components/imagegen/PromptToolsModal";
 import ImagePreview from "./ImagePreview";
 
-export default function MessageAttachment({ fileId }) {
-  const [view, setView] = useState(null);
-  const setPendingPrompt = useUiState((state) => state.setPendingPrompt);
-  const {
-    data: fileMetadata,
-    isLoading,
-    error,
-  } = useQuery({
+export function messageFileQuery(fileId) {
+  return {
     queryKey: ["file", fileId],
     queryFn: () => apiFetch(`/api/files/${fileId}`),
     staleTime: Infinity,
     gcTime: Infinity,
-  });
+  };
+}
+
+export function fileContentUrl(fileId) {
+  return `${API_BASE}/api/files/${encodeURIComponent(fileId)}/content`;
+}
+
+export default function MessageAttachment({ fileId }) {
+  const query = useQuery(messageFileQuery(fileId));
+  return <AttachmentContent fileId={fileId} query={query} />;
+}
+
+export function AttachmentContent({ fileId, query }) {
+  const [view, setView] = useState(null);
+  const setPendingPrompt = useUiState((state) => state.setPendingPrompt);
+  const { data: fileMetadata, isLoading, error } = query;
 
   if (isLoading) {
     return (
@@ -41,7 +50,7 @@ export default function MessageAttachment({ fileId }) {
   const isImage =
     fileMetadata.meta?.type !== "generated-document" && fileMetadata.mimeType?.startsWith("image/");
   const isGenerated = fileMetadata.meta?.type === "generated";
-  const url = `${API_BASE}/api/files/${fileId}/content`;
+  const url = fileContentUrl(fileId);
 
   // Render images inline
   if (isImage) {

@@ -17,8 +17,8 @@ import {
   Sparkles,
 } from "lucide-preact";
 import { toast } from "sonner";
-import MessageAttachment from "./MessageAttachment";
-import ModelAvatar from "./ModelAvatar";
+import UserMessage from "./UserMessage";
+import AssistantMessageBody from "./AssistantMessageBody";
 import SearchStatus from "./SearchStatus";
 import SourceCitations, { extractSources, TOOL_ERROR_MESSAGES } from "./SourceCitations";
 
@@ -56,7 +56,7 @@ const parseThinkingBlocks = (text) => {
 };
 
 const actionClass =
-  "text-theme-text-muted hover:bg-theme-surface-strong hover:text-theme-text rounded-lg p-2 transition-colors duration-75";
+  "text-theme-text-muted hover:bg-theme-surface-strong hover:text-theme-text cursor-pointer rounded-md p-2 transition-colors duration-75";
 
 const nativeTools = {
   "tool-webSearch": { Icon: Globe, label: "Searching the web", done: "Web search completed" },
@@ -68,32 +68,29 @@ const nativeTools = {
   },
 };
 
-const MessageItem = memo(({ message, isStreaming, onRegenerate }) => {
+const MessageItem = memo(({ message, isStreaming, onRegenerate, onResend, canRetry }) => {
   const showTokenStats = useThemeStore((state) => state.showTokenStats);
-  const isUser = message.role === "user";
-  const rawContent = extractTextContent(message);
-  const { thinking, content } = isUser
-    ? { thinking: [], content: rawContent }
-    : parseThinkingBlocks(rawContent);
+  if (message.role === "user")
+    return <UserMessage message={message} onResend={onResend} canRetry={canRetry} />;
+  const { thinking, content } = parseThinkingBlocks(extractTextContent(message));
   const summaries =
     message.parts?.filter((part) => part.type === "reasoning" && part.text.trim()) ?? [];
   const tools = isStreaming
     ? (message.parts?.filter((part) => Object.hasOwn(nativeTools, part.type)) ?? [])
     : [];
-  const showActions = !isUser && (onRegenerate || (!isStreaming && content));
+  const showActions = onRegenerate || (!isStreaming && content);
   const hasAttachments = message.fileIds && message.fileIds.length > 0;
   const modelName = message.model;
   const hasThinking = thinking.length > 0;
   const activeToolCall = message.parts?.find(
     (p) => p.type === "tool-invocation" && p.state === "call"
   );
-  const sources = isUser ? [] : extractSources(message.parts);
-  const statsLine = !isUser && showTokenStats ? formatTokenStats(message.metadata?.stats) : "";
-  const toolErrors = isUser
-    ? []
-    : message.parts?.filter(
-        (p) => p.type === "tool-invocation" && p.state === "result" && p.result?.error
-      ) || [];
+  const sources = extractSources(message.parts);
+  const statsLine = showTokenStats ? formatTokenStats(message.metadata?.stats) : "";
+  const toolErrors =
+    message.parts?.filter(
+      (p) => p.type === "tool-invocation" && p.state === "result" && p.result?.error
+    ) || [];
 
   async function copyResponse() {
     try {
@@ -105,32 +102,18 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate }) => {
   }
 
   return (
-    <div className={`mb-8 flex w-full ${isUser ? "justify-end" : "justify-start"}`}>
-      <div className={`flex min-w-0 gap-4 ${isUser ? "max-w-[85%] flex-row-reverse" : "flex-row"}`}>
-        {!isUser && <ModelAvatar modelId={modelName} />}
-
+    <div className="mb-8 flex w-full justify-start">
+      <div className="max-w-full min-w-0">
         <div
-          className={`relative min-w-0 overflow-hidden p-3 leading-relaxed transition-all duration-300 ease-in-out ${
-            isUser
-              ? "bg-theme-surface-stronger text-theme-text rounded-tl-lg rounded-br-lg rounded-bl-lg bg-gradient-to-br"
-              : "text-theme-text pt-0"
-          } `}
+          className="text-theme-text relative min-w-0 overflow-hidden p-3 pt-0 leading-relaxed"
           style={{ boxShadow: "var(--shadow-depth-sm)" }}>
-          {!isUser && modelName && (
+          {modelName && (
             <div className="mb-4">
               <span className="text-theme-text text-lg font-bold">{modelName}</span>
             </div>
           )}
 
-          {hasAttachments && (
-            <div className="mb-3 flex flex-wrap gap-2">
-              {message.fileIds.map((fileId) => (
-                <MessageAttachment key={fileId} fileId={fileId} />
-              ))}
-            </div>
-          )}
-
-          {!isUser && message.metadata?.generatedFileDownloadFailed && (
+          {message.metadata?.generatedFileDownloadFailed && (
             <p role="status" className="text-theme-text-muted mb-3 text-sm">
               Some generated files could not be saved. Ask the model to generate them again.
             </p>
@@ -169,7 +152,7 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate }) => {
             </div>
           )}
 
-          {!isUser && (summaries.length > 0 || tools.length > 0) && (
+          {(summaries.length > 0 || tools.length > 0) && (
             <div className="text-theme-text-muted mb-4 space-y-2 text-sm">
               {summaries.map((part, index) => {
                 const heading = part.text.match(/^\s*\*\*(.+?)\*\*[ \t]*(?:\r?\n|$)/);
@@ -203,11 +186,13 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate }) => {
             </div>
           )}
 
-          <div
-            data-chat-message-text
-            className={isUser ? "max-h-[60vh] overflow-y-auto font-medium wrap-anywhere" : ""}>
-            <MarkdownContent content={content} />
-          </div>
+          {hasAttachments ? (
+            <AssistantMessageBody content={content} fileIds={message.fileIds} />
+          ) : (
+            <div data-chat-message-text>
+              <MarkdownContent content={content} />
+            </div>
+          )}
 
           {sources.length > 0 && <SourceCitations sources={sources} />}
 

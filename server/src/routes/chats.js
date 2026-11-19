@@ -20,6 +20,13 @@ import { createWebSearchTool } from "../lib/tools/webSearch.js";
 import { createFetchUrlTool } from "../lib/tools/fetchUrl.js";
 import { decryptApiKey } from "../lib/encryption.js";
 import { getModelInstance } from "../lib/providerFactory.js";
+import { createOpenAIToolUsageTracker } from "../lib/openAIToolUsage.js";
+import {
+  createOpenAIDebug,
+  openAIErrorFields,
+  openAIUsageFields,
+  traceOpenAIStream,
+} from "../lib/openAIDebug.js";
 import { createGeneratedFileTransform } from "../lib/generatedFiles.js";
 import { createGeneratedImageTransform } from "../lib/generatedImages.js";
 import { getCompletedMessage, keepGenerationRunning } from "../lib/chatGeneration.js";
@@ -46,6 +53,15 @@ const MAX_GENERATION_DURATION_MS = 10 * 60 * 1000;
 chatsRouter.use("/*", ensureSession);
 
 // Validation schemas
+const ReplyToSchema = z.object({ id: z.string(), createdAt: z.number().int() });
+
+function isCurrentUserTurn(chatId, userId, replyTo) {
+  const latest = dbUtils.getLatestMessage(chatId, userId);
+  return (
+    latest?.role === "user" && latest.id === replyTo.id && latest.created_at === replyTo.createdAt
+  );
+}
+
 const MessageSchema = z.object({
   id: z.string().optional(),
   role: z.enum(["user", "assistant", "system"]),
@@ -53,6 +69,7 @@ const MessageSchema = z.object({
   model: z.string().optional(),
   fileIds: z.array(z.string()).optional(),
   metadata: z.record(z.string(), z.unknown()).nullish(),
+  replyTo: ReplyToSchema.optional(),
 });
 
 const PatchChatSchema = z.object({
@@ -73,7 +90,7 @@ async function updateChatAfterMessage(chatId, validated) {
       let title = truncateToTitle(validated.content); // always computed
       if (validated.model) {
         try {
-          const aiTitle = await generateChatTitle(validated.content, validated.model);
+          const aiTitle = await generateChatTitle(validated.content, validated.model, chatId);
           if (aiTitle && aiTitle.trim()) {
             title = aiTitle;
           }
@@ -103,6 +120,7 @@ function chatStateHandler(action, message) {
 }
 
 function chatDetails(chat) {
+  const generation = activeGenerations.get(chat.id);
   return {
     id: chat.id,
     title: chat.title,
@@ -112,7 +130,11 @@ function chatDetails(chat) {
     reasoningEffort: chat.reasoning_effort,
     lastImageModel: chat.last_image_model,
     imageComplexity: chat.image_complexity,
-    generationId: activeGenerations.get(chat.id)?.id ?? null,
+    generationId: generation?.id ?? null,
+    ...(generation && {
+      generationModel: generation.model,
+      generationReplacesMessageId: generation.replacesMessageId,
+    }),
     createdAt: chat.created_at,
     updatedAt: chat.updated_at,
   };
@@ -222,7 +244,13 @@ chatsRouter.use("/:chatId", loadChat);
 chatsRouter.use("/:chatId/*", loadChat);
 
 chatsRouter.get("/:chatId", async (c) => {
-  return c.json(chatDetails(c.get("chat")));
+  const chat = c.get("chat");
+  const generation = activeGenerations.get(chat.id);
+  if (generation?.debug && !generation.statusLogged) {
+    generation.statusLogged = true;
+    generation.debug.log("chat.status_read", { active: true });
+  }
+  return c.json(chatDetails(chat));
 });
 
 chatsRouter.patch("/:chatId", async (c) => {
@@ -263,6 +291,18 @@ chatsRouter.delete(
   chatStateHandler(dbUtils.unarchiveChat, "Chat unarchived successfully")
 );
 
+function messageDetails(msg) {
+  return {
+    id: msg.id,
+    role: msg.role,
+    content: msg.content,
+    model: msg.model,
+    fileIds: msg.file_ids,
+    metadata: msg.metadata || null,
+    createdAt: msg.created_at,
+  };
+}
+
 chatsRouter.get("/:chatId/messages", async (c) => {
   const user = c.get("user");
   const chatId = c.req.param("chatId");
@@ -279,15 +319,7 @@ chatsRouter.get("/:chatId/messages", async (c) => {
   );
 
   return c.json({
-    messages: messages.map((msg) => ({
-      id: msg.id,
-      role: msg.role,
-      content: msg.content,
-      model: msg.model,
-      fileIds: msg.file_ids,
-      metadata: msg.metadata || null,
-      createdAt: msg.created_at,
-    })),
+    messages: messages.map(messageDetails),
     limit,
     offset,
   });
@@ -298,6 +330,9 @@ chatsRouter.post("/:chatId/messages", async (c) => {
   const chatId = c.req.param("chatId");
   const body = await c.req.json();
   const validated = MessageSchema.parse(body);
+  if (validated.replyTo && !isCurrentUserTurn(chatId, user.id, validated.replyTo)) {
+    return c.json({ error: "The message to answer has changed" }, HTTP_STATUS.CONFLICT);
+  }
   if (validated.role === "user" && activeGenerations.has(chatId)) {
     return c.json({ error: "A response is already being generated" }, HTTP_STATUS.CONFLICT);
   }
@@ -339,6 +374,47 @@ chatsRouter.post("/:chatId/messages", async (c) => {
   );
 });
 
+chatsRouter.patch("/:chatId/messages/:messageId", async (c) => {
+  const chatId = c.req.param("chatId");
+  const revision = z
+    .object({
+      content: z.string().trim().max(100000),
+      expectedLastId: z.string(),
+      expectedLastCreatedAt: z.number().int(),
+      expectedCreatedAt: z.number().int(),
+      restore: z
+        .object({
+          after: ReplyToSchema.nullable(),
+          model: z.string().nullish(),
+          fileIds: z.array(z.string()),
+          metadata: z.record(z.string(), z.unknown()).nullish(),
+        })
+        .optional(),
+    })
+    .parse(await c.req.json());
+  if (activeGenerations.has(chatId)) {
+    return c.json({ error: "A response is already being generated" }, HTTP_STATUS.CONFLICT);
+  }
+  const userId = c.get("user").id;
+  const files = revision.restore?.fileIds;
+  if (files?.length && dbUtils.getFilesByIdsForUser(files, userId).length !== files.length) {
+    return c.json({ error: "Invalid attachments" }, HTTP_STATUS.FORBIDDEN);
+  }
+  const result = dbUtils.reviseUserMessage(chatId, userId, c.req.param("messageId"), revision);
+  if (result.missing) return c.json({ error: "User message not found" }, HTTP_STATUS.NOT_FOUND);
+  if (result.empty) return c.json({ error: "Message is empty" }, HTTP_STATUS.BAD_REQUEST);
+  if (result.conflict)
+    return c.json(
+      { error: "The conversation has changed. Review it and try again." },
+      HTTP_STATUS.CONFLICT
+    );
+  return c.json({
+    messages: dbUtils
+      .getMessagesByChatAndUserPaginated(chatId, userId, 200, 0, true)
+      .map(messageDetails),
+  });
+});
+
 chatsRouter.delete("/:chatId/messages/:messageId", async (c) => {
   const user = c.get("user");
   const chatId = c.req.param("chatId");
@@ -374,22 +450,21 @@ const CompletionRequestSchema = z.object({
   memoryEnabled: z.boolean().optional().default(true),
   generationId: z.string().uuid().optional(),
   replaceMessageId: z.string().optional(),
+  replyTo: ReplyToSchema.optional(),
 });
 
 const FILE_GENERATION_INSTRUCTION =
   "When the user asks you to create a file (such as HTML, CSV, or XLSX), create it with Code Interpreter and cite it using a sandbox download link. Summarize the result briefly. If the user explicitly asks to see the contents in chat, show them there.";
 
-function getModel(modelId) {
+async function generateChatTitle(userMessage, modelId, chatId) {
   const modelRecord = dbUtils.getEnabledModelWithProvider(modelId);
-  if (!modelRecord) {
-    throw new Error(`Model ${modelId} is disabled or not registered`);
-  }
-  return getModelInstance(modelRecord, decryptApiKey);
-}
-
-async function generateChatTitle(userMessage, modelId) {
+  const isOpenAI = modelRecord?.provider_name === "openai";
+  const debug = isOpenAI
+    ? createOpenAIDebug({ operation: "chat_title", chatId, model: modelId })
+    : undefined;
   try {
-    const model = getModel(modelId);
+    if (!modelRecord) throw new Error(`Model ${modelId} is disabled or not registered`);
+    const model = getModelInstance(modelRecord, decryptApiKey, debug);
 
     const result = await streamText({
       model,
@@ -402,9 +477,14 @@ async function generateChatTitle(userMessage, modelId) {
       system:
         "Create a 2-5 word title summarizing the user's request. Return ONLY the title, no explanation.",
       maxTokens: 20,
+      ...(debug && { includeRawChunks: true, experimental_transform: traceOpenAIStream(debug) }),
+      ...(isOpenAI && {
+        onError: ({ error }) => debug?.log("stream.error", openAIErrorFields(error)),
+      }),
     });
 
     let title = (await result.text).trim();
+    debug?.log("title.finished", { answerPreview: debug.preview(title) });
 
     // Remove thinking blocks if present (for models like o1)
     title = title.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
@@ -424,7 +504,11 @@ async function generateChatTitle(userMessage, modelId) {
 
     return title;
   } catch (error) {
-    console.warn("Title generation failed, using message slice fallback:", error);
+    debug?.log("title.failed", openAIErrorFields(error));
+    console.warn(
+      "Title generation failed, using message slice fallback:",
+      isOpenAI ? openAIErrorFields(error) : error
+    );
     return truncateToTitle(userMessage);
   }
 }
@@ -437,6 +521,8 @@ chatsRouter.post(
     const chatId = c.req.param("chatId");
     const requestedAt = Date.now();
     let generation;
+    let isOpenAI = false;
+    let debug;
     let handedOff = false;
     try {
       const body = await c.req.json();
@@ -455,6 +541,15 @@ chatsRouter.post(
         );
       }
       const replacedMessageId = validated.replaceMessageId;
+      if (validated.replyTo) {
+        const request = validated.messages.at(-1);
+        if (
+          request?.id !== validated.replyTo.id ||
+          !isCurrentUserTurn(chatId, user.id, validated.replyTo)
+        ) {
+          return c.json({ error: "The message to answer has changed" }, HTTP_STATUS.CONFLICT);
+        }
+      }
       if (replacedMessageId) {
         const previous = dbUtils.getLatestMessage(chatId, user.id);
         if (previous?.id !== replacedMessageId || previous.role !== "assistant") {
@@ -465,10 +560,24 @@ chatsRouter.post(
       generation = {
         id: validated.generationId ?? crypto.randomUUID(),
         controller: new AbortController(),
+        stream: Promise.withResolvers(),
+        model: modelId,
+        replacesMessageId: replacedMessageId,
       };
+      isOpenAI = modelRecord.provider_name === "openai";
+      debug = isOpenAI
+        ? createOpenAIDebug({
+            operation: "chat",
+            chatId,
+            generationId: generation.id,
+            model: modelId,
+          })
+        : undefined;
+      generation.debug = debug;
       activeGenerations.set(chatId, generation);
+      debug?.log("chat.started", { regenerate: Boolean(replacedMessageId) });
 
-      const model = getModelInstance(modelRecord, decryptApiKey);
+      const model = getModelInstance(modelRecord, decryptApiKey, debug);
       const memoryRequestEnabled = validated.memoryEnabled !== false;
       const memoryEnabledForRequest = isMemoryEnabledForRequest({
         dbUtils,
@@ -526,6 +635,7 @@ chatsRouter.post(
       let generatedFileDownloadFailed = false;
       const lastUserMsg = validated.messages.findLast((m) => m.role === "user");
       let toolConfig = {};
+      let toolUsageTracker;
       if (nativeOpenAI) {
         const tools = {
           webSearch: openai.tools.webSearch({}),
@@ -543,6 +653,7 @@ chatsRouter.post(
                 )
               : "",
             fileIds: generatedFileIds,
+            debug,
             onFailure: () => {
               generatedFileDownloadFailed = true;
             },
@@ -555,6 +666,10 @@ chatsRouter.post(
           imageModels.find((item) => item.model_id === validated.imageGenerationModel) ||
           imageModels.find((item) => item.is_default) ||
           imageModels[0];
+        toolUsageTracker = createOpenAIToolUsageTracker({
+          imageModel: imageModel?.model_id,
+          record: (...args) => dbUtils.addOpenAIToolUsage(user.id, requestedAt, ...args),
+        });
         if (imageModel) {
           tools.imageGeneration = openai.tools.imageGeneration({
             model: imageModel.model_id,
@@ -569,6 +684,7 @@ chatsRouter.post(
               model: imageModel.model_id,
               modelDisplayName: imageModel.display_name,
               fileIds: generatedFileIds,
+              debug,
             })
           );
         }
@@ -602,8 +718,13 @@ chatsRouter.post(
         generation.controller.signal,
         AbortSignal.timeout(MAX_GENERATION_DURATION_MS),
       ]);
-      const trackUsage = modelRecord.provider_name === "openai";
-      if (trackUsage) dbUtils.recordOpenAIChatRequest(user.id, modelId, requestedAt);
+      if (isOpenAI) dbUtils.recordOpenAIChatRequest(user.id, modelId, requestedAt);
+      if (debug) {
+        toolConfig.experimental_transform = [
+          traceOpenAIStream(debug),
+          ...(toolConfig.experimental_transform ?? []),
+        ];
+      }
       const stream = streamText({
         model: memoryModel,
         abortSignal,
@@ -619,8 +740,17 @@ chatsRouter.post(
             },
           }),
         },
-        ...(trackUsage && {
-          onStepFinish: ({ usage }) => dbUtils.addOpenAIUsage(user.id, modelId, usage),
+        ...(isOpenAI && {
+          onStepFinish: ({ usage }) => dbUtils.addOpenAIUsage(user.id, modelId, usage, requestedAt),
+          onError: ({ error }) => debug?.log("stream.error", openAIErrorFields(error)),
+        }),
+        ...((debug || toolUsageTracker) && { includeRawChunks: true }),
+        ...(toolUsageTracker && { onChunk: toolUsageTracker.onChunk }),
+        ...(debug && {
+          onAbort: () =>
+            debug.log("stream.aborted", {
+              reason: generation.controller.signal.aborted ? "user_stop" : "timeout",
+            }),
         }),
         onFinish: async ({ text }) => {
           const canExtractMemories = isMemoryEnabledForRequest({
@@ -631,7 +761,18 @@ chatsRouter.post(
           });
           if (canExtractMemories) {
             if (lastUserMsg && text.trim()) {
-              const extractionModel = getExtractionModel(dbUtils, decryptApiKey) || model;
+              const extractionContext = {
+                operation: "memory_extraction",
+                chatId,
+                generationId: generation.id,
+              };
+              const extractionDebug = debug
+                ? debug.child(extractionContext)
+                : createOpenAIDebug(extractionContext);
+              const configuredModel = getExtractionModel(dbUtils, decryptApiKey, extractionDebug);
+              const extractionModel =
+                configuredModel ||
+                (debug ? getModelInstance(modelRecord, decryptApiKey, extractionDebug) : model);
               extractMemories({
                 model: extractionModel,
                 userMessage: lastUserMsg.content,
@@ -639,7 +780,10 @@ chatsRouter.post(
                 userId: user.id,
                 chatId,
                 dbUtils,
-              }).catch((err) => console.warn("Memory extraction failed:", err.message));
+                debug: extractionDebug,
+              }).catch((error) =>
+                console.warn("Memory extraction failed:", openAIErrorFields(error))
+              );
             }
           }
         },
@@ -652,35 +796,68 @@ chatsRouter.post(
         sendSources: nativeOpenAI,
         onError: (error) => {
           streamError = true;
-          console.error("Stream error:", error);
+          console.error("Stream error:", isOpenAI ? openAIErrorFields(error) : error);
+          debug?.log("chat.error", openAIErrorFields(error));
           return humanizeProviderError(error, providerLabel);
         },
         onFinish: ({ responseMessage, isAborted, finishReason }) => {
+          debug?.log("chat.finished", {
+            finishReason,
+            isAborted,
+            ttftMs,
+            usage: openAIUsageFields(responseMessage.metadata?.usage),
+            answerPreview: debug?.preview(
+              responseMessage.parts
+                .filter((part) => part.type === "text")
+                .map((part) => part.text)
+                .join("")
+            ),
+          });
           if (
             streamError ||
             finishReason === "error" ||
             (replacedMessageId && (isAborted || abortSignal.aborted)) ||
             !dbUtils.getChatByIdAndUser(chatId, user.id)
           ) {
+            debug?.log("chat.save_skipped", {
+              reason:
+                streamError || finishReason === "error"
+                  ? "stream_error"
+                  : replacedMessageId && (isAborted || abortSignal.aborted)
+                    ? "regeneration_aborted"
+                    : "chat_missing",
+            });
             return;
           }
           const completed = getCompletedMessage(responseMessage, { startedAt, ttftMs });
-          if (!completed) return;
-          db.transaction(() => {
-            dbUtils.createMessage(
-              responseMessage.id,
-              chatId,
-              user.id,
-              "assistant",
-              completed.content,
-              modelId,
-              completed.fileIds,
-              completed.metadata
-            );
-            if (replacedMessageId) {
-              dbUtils.deleteMessageByUser(replacedMessageId, user.id, chatId);
-            }
-          })();
+          if (!completed) {
+            debug?.log("chat.save_skipped", { reason: "empty_response" });
+            return;
+          }
+          try {
+            db.transaction(() => {
+              dbUtils.createMessage(
+                responseMessage.id,
+                chatId,
+                user.id,
+                "assistant",
+                completed.content,
+                modelId,
+                completed.fileIds,
+                completed.metadata
+              );
+              if (replacedMessageId) {
+                dbUtils.deleteMessageByUser(replacedMessageId, user.id, chatId);
+              }
+            })();
+          } catch (error) {
+            debug?.log("chat.save_failed", openAIErrorFields(error));
+            throw error;
+          }
+          debug?.log("chat.saved", {
+            messageId: responseMessage.id,
+            fileCount: completed.fileIds.length,
+          });
         },
         messageMetadata: ({ part }) => {
           if (part.type === "text-delta" && ttftMs == null) {
@@ -698,13 +875,21 @@ chatsRouter.post(
           };
         },
       });
-      const detachedResponse = keepGenerationRunning(response, () => {
-        activeGenerations.delete(chatId);
-      });
+      const streamConnection = keepGenerationRunning(
+        response,
+        () => {
+          activeGenerations.delete(chatId);
+          toolUsageTracker?.finish();
+        },
+        debug,
+        isOpenAI
+      );
+      generation.stream.resolve(streamConnection.reconnect);
       handedOff = true;
-      return detachedResponse;
+      return streamConnection.response;
     } catch (error) {
-      console.error("Completion error:", error);
+      console.error("Completion error:", isOpenAI ? openAIErrorFields(error) : error);
+      debug?.log("chat.error", openAIErrorFields(error));
       if (error instanceof AttachmentDenialError) {
         return c.json(
           {
@@ -722,8 +907,10 @@ chatsRouter.post(
       return c.json({ error: "Completion failed" }, HTTP_STATUS.INTERNAL_SERVER_ERROR);
     } finally {
       if (generation && !handedOff) {
+        generation.stream.resolve(null);
         generation.controller.abort();
         activeGenerations.delete(chatId);
+        debug?.log("chat.closed_before_stream");
       }
     }
   }
@@ -731,14 +918,21 @@ chatsRouter.post(
 
 chatsRouter.delete("/:chatId/completion/:generationId", (c) => {
   const generation = activeGenerations.get(c.req.param("chatId"));
-  if (generation?.id === c.req.param("generationId")) {
+  const matched = generation?.id === c.req.param("generationId");
+  generation?.debug?.log("chat.stop_requested", { matched });
+  if (matched) {
     generation.controller.abort();
   }
   return c.json({ success: true });
 });
 
 chatsRouter.get("/:chatId/stream", async (c) => {
-  return c.body(null, 204);
+  const generation = activeGenerations.get(c.req.param("chatId"));
+  if (!generation || generation.id !== c.req.query("generationId")) return c.body(null, 204);
+
+  const reconnect = await generation.stream.promise;
+  if (c.req.raw.signal.aborted) return c.body(null, 204);
+  return reconnect?.() ?? c.body(null, 204);
 });
 
 chatsRouter.put("/:chatId/memory", async (c) => {

@@ -126,7 +126,7 @@ const hexToRgb = (hex) => {
 const applyFontSettings = (fontId, fontSizeId) => {
   const root = document.documentElement;
   const fontPreset = FONT_PRESETS.find((f) => f.id === fontId) || FONT_PRESETS[0];
-  const sizePreset = FONT_SIZE_PRESETS.find((s) => s.id === fontSizeId) || FONT_SIZE_PRESETS[1];
+  const sizePreset = FONT_SIZE_PRESETS.find((s) => s.id === fontSizeId) || FONT_SIZE_PRESETS[0];
 
   root.style.setProperty("--theme-font-chat", fontPreset.family);
   root.style.setProperty("--theme-font-size-chat", sizePreset.size);
@@ -147,7 +147,7 @@ export const useThemeStore = create(
       isLoading: false,
       // Font settings
       chatFont: "system",
-      chatFontSize: "medium",
+      chatFontSize: "small",
       // Code blocks
       showCodeLineNumbers: false,
       // Assistant message token stats

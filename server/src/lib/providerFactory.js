@@ -9,7 +9,7 @@ import { PROVIDER_DEFAULTS, shouldUseChatMethod } from "@faster-chat/shared";
  */
 const PROVIDER_FACTORIES = {
   anthropic: (config) => createAnthropic({ apiKey: config.apiKey }),
-  openai: (config) => createOpenAI({ apiKey: config.apiKey }),
+  openai: (config) => createOpenAI({ apiKey: config.apiKey, fetch: config.debug?.fetch }),
   google: (config) => createGoogleGenerativeAI({ apiKey: config.apiKey }),
   ollama: (config) =>
     createOpenAI({
@@ -55,7 +55,7 @@ export function createProviderInstance(providerName, config) {
  * @param {function} decryptApiKey - Function to decrypt API key
  * @returns {object} Model instance ready for use
  */
-export function getModelInstance(modelRecord, decryptApiKey) {
+export function getModelInstance(modelRecord, decryptApiKey, debug) {
   const config = {
     apiKey: modelRecord.provider_encrypted_key
       ? decryptApiKey(
@@ -65,6 +65,7 @@ export function getModelInstance(modelRecord, decryptApiKey) {
         )
       : "",
     baseUrl: modelRecord.provider_base_url,
+    debug,
   };
 
   const provider = createProviderInstance(modelRecord.provider_name, config);

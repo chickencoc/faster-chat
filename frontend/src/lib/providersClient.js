@@ -46,6 +46,10 @@ export const providersClient = {
     return apiFetch("/api/admin/models");
   },
 
+  async syncModels() {
+    return apiFetch("/api/admin/models/sync", { method: "POST" });
+  },
+
   async getEnabledModels() {
     return apiFetch("/api/models");
   },

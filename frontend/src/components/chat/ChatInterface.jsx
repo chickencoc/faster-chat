@@ -13,6 +13,7 @@ import { useAuthState } from "@/state/useAuthState";
 import { useChatQuote } from "@/state/useChatQuote";
 import { useUiState } from "@/state/useUiState";
 import { providersClient } from "@/lib/providersClient";
+import { imagePromptPrefix } from "@/lib/messageUtils";
 import {
   CACHE_DURATIONS,
   OPENAI_IMAGE_COMPLEXITIES,
@@ -123,6 +124,7 @@ const ChatInterface = ({ chatId, chat }) => {
     }
   };
   const scrollContainerRef = useRef(null);
+  const isFollowingBottom = useRef(true);
   const composerRef = useRef(null);
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
 
@@ -168,7 +170,7 @@ const ChatInterface = ({ chatId, chat }) => {
     },
   });
 
-  async function saveGeneratedImages(data, { chatId, prompt }) {
+  async function saveGeneratedImages(data, { chatId, prompt, replyTo }) {
     const images = data.images || [];
     const failures = data.failures || [];
 
@@ -182,6 +184,7 @@ const ChatInterface = ({ chatId, chat }) => {
       message: {
         id: assistantMessageId,
         role: "assistant",
+        replyTo,
         content:
           images.length === 1
             ? `Generated image: "${prompt}"`
@@ -196,44 +199,57 @@ const ChatInterface = ({ chatId, chat }) => {
     }
   }
 
-  async function handleImageSubmit(prompt, referenceFiles) {
-    if (!prompt || !chatId) return;
-
-    const referenceFileIds =
-      referenceFiles && referenceFiles.length > 0
-        ? referenceFiles.map((file) => file.id)
-        : undefined;
-
-    const userMessageId = crypto.randomUUID();
-    const userCreatedAt = Date.now();
-    await createMessageMutation.mutateAsync({
-      chatId,
-      message: {
-        id: userMessageId,
-        role: "user",
-        content: referenceFileIds ? `[Image Edit] ${prompt}` : `[Image Generation] ${prompt}`,
-        createdAt: userCreatedAt,
-      },
-    });
-
-    setInput("");
-    rememberModel(userId, "image", imageModel?.model_id);
-
-    generateImage({
-      prompt,
-      chatId,
+  function sendImagePrompt(prompt, fileIds, target) {
+    const options = target?.metadata?.imageRequest ?? {
       model: imageModel?.model_id,
       aspectRatio,
       numImages: imageCount,
       ...(canSetComplexity && { complexity: imageComplexity }),
-      referenceFileIds,
+    };
+    if (!prompt.trim() || !options.model) return false;
+    if (!fileIds.length && target && imagePromptPrefix(target) === "[Image Edit] ") {
+      toast.error(
+        "The reference image was not saved with this message. Attach it again in the composer."
+      );
+      return false;
+    }
+    return submitMessage({
+      content: `${fileIds.length ? "[Image Edit]" : "[Image Generation]"} ${prompt}`,
+      fileIds,
+      metadata: { imageRequest: options },
+      target,
+      generateImage: (replyTo) => {
+        rememberModel(userId, "image", options.model);
+        generateImage({
+          ...options,
+          chatId,
+          prompt,
+          referenceFileIds: fileIds.length ? fileIds : undefined,
+          replyTo,
+        });
+      },
     });
   }
 
+  function resendMessage(message, text) {
+    const fileIds = message.fileIds ?? [];
+    if (imagePromptPrefix(message)) return sendImagePrompt(text, fileIds, message);
+    if (!selectedModel) {
+      toast.error("Select a model to send the message");
+      return false;
+    }
+    return submitMessage({ content: text, fileIds, target: message });
+  }
+
+  function handleMessageScroll({ currentTarget }) {
+    const { scrollHeight, clientHeight, scrollTop } = currentTarget;
+    isFollowingBottom.current = scrollHeight - clientHeight - scrollTop <= 2;
+  }
+
   useLayoutEffect(() => {
-    if (!scrollContainerRef.current || !autoScroll) return;
+    if (!scrollContainerRef.current || !autoScroll || !isFollowingBottom.current) return;
     scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-  }, [messages.length, autoScroll]);
+  }, [messages.length, messages.at(-1)?.parts, autoScroll]);
 
   useLayoutEffect(() => {
     const composer = composerRef.current;
@@ -261,7 +277,7 @@ const ChatInterface = ({ chatId, chat }) => {
   return (
     <div className="bg-theme-canvas relative z-0 flex h-full flex-1 flex-col">
       <div className="relative flex-1">
-        <div className="bg-theme-canvas sticky top-0 z-10 flex items-center justify-between px-8 py-3 md:py-4">
+        <div className="bg-theme-canvas sticky top-0 z-10 flex items-center justify-between px-3 py-3 md:py-4">
           <div className="flex items-center gap-3">
             <SidebarToolbar onNewChat={handleNewChat} onSearch={() => {}} />
           </div>
@@ -278,9 +294,10 @@ const ChatInterface = ({ chatId, chat }) => {
 
         <div
           ref={scrollContainerRef}
+          onScroll={handleMessageScroll}
           style={{ scrollbarGutter: "stable both-edges" }}
-          className={`absolute inset-0 overflow-y-scroll px-8 pt-12 ${hasQuote ? "pb-[260px]" : "pb-[180px]"}`}>
-          <div className="mx-auto mt-6 pt-3 max-w-4xl">
+          className={`absolute inset-0 overflow-y-scroll px-3 pt-12 ${hasQuote ? "pb-[260px]" : "pb-[180px]"}`}>
+          <div className="mx-auto mt-6 max-w-4xl pt-3">
             <MessageList
               chatId={chatId}
               messages={messages}
@@ -288,6 +305,7 @@ const ChatInterface = ({ chatId, chat }) => {
               isGeneratingImage={isGenerating}
               status={status}
               onRegenerate={regenerate}
+              onResend={resendMessage}
             />
           </div>
         </div>
@@ -336,7 +354,12 @@ const ChatInterface = ({ chatId, chat }) => {
               onSetInput={setInput}
               voiceControls={voice}
               disabled={isLoading || isGenerating || !(imageMode ? imageModel : selectedModel)}
-              onImageSubmit={handleImageSubmit}
+              onImageSubmit={(prompt, files) =>
+                sendImagePrompt(
+                  prompt,
+                  (files ?? []).map((file) => file.id)
+                )
+              }
               webSearchEnabled={webSearchEnabled}
               chatId={chatId}
               selectedFiles={inputFiles}

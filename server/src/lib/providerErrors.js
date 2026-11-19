@@ -2,8 +2,10 @@ const HEADER_INVALID_RE = /Header '\d+' has invalid value/i;
 const LOAD_API_KEY_RE = /API key (is missing|must be a string)/i;
 
 export function humanizeProviderError(error, providerLabel = "provider") {
-  const message = error?.message || String(error || "");
-  const status = error?.statusCode || error?.status;
+  const detail = error?.error ?? error?.response?.error ?? error;
+  const message =
+    detail?.message || error?.message || (typeof detail === "string" ? detail : "Unknown error");
+  const status = error?.statusCode ?? error?.status ?? detail?.statusCode ?? detail?.status;
 
   if (HEADER_INVALID_RE.test(message)) {
     return `Saved API key for ${providerLabel} contains invalid characters. Open Settings → Connections and re-enter the key.`;

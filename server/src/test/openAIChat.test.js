@@ -8,103 +8,234 @@ import {
 } from "./helpers.js";
 import { dbUtils } from "../lib/db.js";
 import { encryptApiKey } from "../lib/encryption.js";
+import { createOpenAIToolUsageTracker } from "../lib/openAIToolUsage.js";
 
-test("OpenAI chat sends the selected reasoning level and native tools to Responses", async () => {
-  resetDatabase();
-  const app = createTestApp();
-  const { user, cookie } = await seedAdminUser(app);
-  const { encryptedKey, iv, authTag } = encryptApiKey("sk-fixture");
-  const provider = dbUtils.createProvider(
-    "openai",
-    "OpenAI",
-    "official",
-    null,
-    encryptedKey,
-    iv,
-    authTag
-  );
-  dbUtils.createModel(provider, "gpt-6.1-terra", "GPT-6.1 Terra", true, "text");
-  dbUtils.createModel(provider, "gpt-image-2.6-flare", "Flare", true, "image");
-  dbUtils.createChat("native-tools-chat", user.id);
-
-  const requests = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    expect(String(url)).toBe("https://api.openai.com/v1/responses");
-    requests.push(JSON.parse(init.body));
-    const item = { type: "message", id: "msg_1" };
-    const reasoning = { type: "reasoning", id: "rs_1" };
-    const events = [
-      { type: "response.output_item.added", item: reasoning, output_index: 0 },
-      {
-        type: "response.reasoning_summary_text.delta",
-        item_id: reasoning.id,
-        summary_index: 0,
-        delta: "Checked the sources.",
-      },
-      { type: "response.output_item.done", item: reasoning, output_index: 0 },
-      { type: "response.output_item.added", item, output_index: 0 },
-      { type: "response.output_text.delta", item_id: item.id, delta: "Hello" },
-      {
-        type: "response.output_text.annotation.added",
-        annotation: {
-          type: "url_citation",
-          start_index: 0,
-          end_index: 5,
-          url: "https://example.com/source",
-          title: "Example",
-        },
-      },
-      { type: "response.output_item.done", item, output_index: 0 },
-      { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
-    ];
-    return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
-      headers: { "Content-Type": "text/event-stream" },
-    });
+test("counts every in-progress web search item, including repeated IDs", () => {
+  const records = [];
+  const tracker = createOpenAIToolUsageTracker({
+    imageModel: "gpt-image-2.6-flare",
+    record: (...args) => records.push(args),
+  });
+  const search = {
+    id: "search",
+    type: "web_search_call",
+    status: "in_progress",
   };
-  try {
-    const response = await makeRequest(app, "POST", "/api/chats/native-tools-chat/completion", {
-      cookie,
-      body: {
-        model: "gpt-6.1-terra",
-        reasoningEffort: "xhigh",
-        messages: [{ id: "first", role: "user", content: "Hello" }],
-      },
+  const page = { ...search, id: "page" };
+  const unfinishedSearch = { ...search, id: "unfinished" };
+  const completedOnlySearch = { ...search, id: "completed-only", status: "completed" };
+  const image = { id: "image", type: "image_generation_call", result: "fixture" };
+  for (const item of [search, page, search, unfinishedSearch, completedOnlySearch]) {
+    tracker.onChunk({
+      chunk: { type: "raw", rawValue: { type: "response.output_item.added", item } },
     });
-    expect(response.status).toBe(200);
-    const stream = await response.text();
-    expect(stream).toContain('"type":"source-url"');
-    expect(stream).toContain('"type":"reasoning-delta"');
-    expect(stream).toContain("Checked the sources.");
-    expect(stream).toContain("https://example.com/source");
-    expect(stream).not.toContain('"type":"error"');
-    expect(requests).toHaveLength(1);
-    expect(requests[0].reasoning.effort).toBe("xhigh");
-    const chatResponse = await makeRequest(app, "GET", "/api/chats/native-tools-chat", { cookie });
-    expect(await chatResponse.json()).toMatchObject({
-      lastModel: "gpt-6.1-terra",
-      reasoningEffort: "xhigh",
-    });
-    expect(requests[0].reasoning.summary).toBe("auto");
-    expect(requests[0].tools).toEqual([
-      { type: "web_search" },
-      { type: "code_interpreter", container: { type: "auto" } },
-      {
-        type: "image_generation",
-        model: "gpt-image-2.6-flare",
-        output_format: "png",
-        partial_images: 0,
-      },
-    ]);
-  } finally {
-    globalThis.fetch = originalFetch;
   }
+  for (const item of [
+    { ...search, status: "completed", action: { type: "search" } },
+    { ...page, status: "completed", action: { type: "open_page" } },
+    completedOnlySearch,
+    image,
+  ]) {
+    tracker.onChunk({
+      chunk: { type: "raw", rawValue: { type: "response.output_item.done", item } },
+    });
+  }
+  tracker.finish({
+    id: "response",
+    output: [completedOnlySearch, image],
+    tool_usage: { web_search: { num_requests: 1 } },
+  });
+  tracker.finish();
+  expect(records).toEqual([
+    ["webSearch", 4, 0.04, false],
+    ["image", 1, null, false],
+  ]);
 });
+
+test.each(["0", "1"])(
+  "OpenAI Responses tools and request tracing with OPENAI_DEBUG=%s",
+  async (debug) => {
+    resetDatabase();
+    const app = createTestApp();
+    const { user, cookie } = await seedAdminUser(app);
+    const { encryptedKey, iv, authTag } = encryptApiKey("sk-fixture");
+    const provider = dbUtils.createProvider(
+      "openai",
+      "OpenAI",
+      "official",
+      null,
+      encryptedKey,
+      iv,
+      authTag
+    );
+    dbUtils.createModel(provider, "gpt-6.1-terra", "GPT-6.1 Terra", true, "text");
+    dbUtils.createModel(provider, "gpt-image-2.6-flare", "Flare", true, "image");
+    dbUtils.createChat("native-tools-chat", user.id);
+
+    const requests = [];
+    const logs = [];
+    const originalDebug = process.env.OPENAI_DEBUG;
+    const originalInfo = console.info;
+    const prompt = "1234567890 private prompt";
+    const answer = "Hello user private answer";
+    const originalFetch = globalThis.fetch;
+    process.env.OPENAI_DEBUG = debug;
+    console.info = (line) => logs.push(line);
+    globalThis.fetch = async (url, init) => {
+      expect(String(url)).toBe("https://api.openai.com/v1/responses");
+      const headers = new Headers(init.headers);
+      expect(headers.get("authorization")).toBe("Bearer sk-fixture");
+      expect(headers.has("x-client-request-id")).toBe(debug === "1");
+      requests.push(JSON.parse(init.body));
+      const item = { type: "message", id: "msg_1" };
+      const reasoning = { type: "reasoning", id: "rs_1" };
+      const webSearch = { type: "web_search_call", id: "ws_1", status: "in_progress" };
+      const events = [
+        { type: "response.output_item.added", output_index: 2, item: webSearch },
+        {
+          type: "response.output_item.done",
+          output_index: 2,
+          item: {
+            ...webSearch,
+            status: "completed",
+            action: { type: "search", query: "fixture" },
+          },
+        },
+        { type: "response.output_item.added", item: reasoning, output_index: 0 },
+        {
+          type: "response.reasoning_summary_text.delta",
+          item_id: reasoning.id,
+          summary_index: 0,
+          delta: "Checked the sources.",
+        },
+        { type: "response.output_item.done", item: reasoning, output_index: 0 },
+        { type: "response.output_item.added", item, output_index: 0 },
+        { type: "response.output_text.delta", item_id: item.id, delta: answer },
+        {
+          type: "response.output_text.annotation.added",
+          annotation: {
+            type: "url_citation",
+            start_index: 0,
+            end_index: 5,
+            url: "https://example.com/source",
+            title: "Example",
+          },
+        },
+        { type: "response.output_item.done", item, output_index: 0 },
+        {
+          type: "response.completed",
+          response: {
+            usage: { input_tokens: 1, output_tokens: 1 },
+            id: "resp_trace",
+            status: "completed",
+            output: [
+              { type: "image_generation_call", id: "ig_1", result: "fixture" },
+              { ...item, content: [{ type: "output_text", text: answer }] },
+            ],
+            tool_usage: {
+              web_search: { num_requests: 2 },
+              image_gen: {
+                input_tokens: 1200,
+                input_tokens_details: { text_tokens: 200, image_tokens: 1000 },
+                cached_tokens: 150,
+                cached_tokens_details: { cached_text_tokens: 50, cached_image_tokens: 100 },
+                output_tokens: 5000,
+                output_tokens_details: { image_tokens: 5000, text_tokens: 0 },
+              },
+            },
+          },
+        },
+      ];
+      return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+        headers: { "Content-Type": "text/event-stream", "x-request-id": "req_trace" },
+      });
+    };
+    try {
+      const response = await makeRequest(app, "POST", "/api/chats/native-tools-chat/completion", {
+        cookie,
+        body: {
+          model: "gpt-6.1-terra",
+          reasoningEffort: "xhigh",
+          messages: [{ id: "first", role: "user", content: prompt }],
+        },
+      });
+      expect(response.status).toBe(200);
+      const stream = await response.text();
+      expect(stream).toContain('"type":"source-url"');
+      expect(stream).toContain('"type":"reasoning-delta"');
+      expect(stream).toContain("Checked the sources.");
+      expect(stream).toContain("https://example.com/source");
+      expect(stream).not.toContain('"type":"error"');
+      if (debug === "1") {
+        const entries = logs.map(JSON.parse);
+        const byEvent = new Map(entries.map((entry) => [entry.event, entry]));
+        expect(byEvent.get("http.request")).toMatchObject({
+          promptPreview: "1234567890...",
+          authorization: "[API key]",
+          path: "/v1/responses",
+        });
+        expect(byEvent.get("http.headers")).toMatchObject({ status: 200, requestId: "req_trace" });
+        expect(byEvent.get("response.progress")).toMatchObject({
+          type: "response.output_text.delta",
+        });
+        expect(byEvent.get("response.finished")).toMatchObject({
+          responseId: "resp_trace",
+          answerPreview: "Hello user...",
+          requestId: "req_trace",
+        });
+        expect(byEvent.get("chat.saved").generationId).toBe(
+          byEvent.get("http.request").generationId
+        );
+        expect(logs.join("\n")).not.toContain("sk-fixture");
+        expect(logs.join("\n")).not.toContain("private");
+        expect(logs.join("\n")).not.toContain("Checked the sources.");
+      } else {
+        expect(logs).toEqual([]);
+      }
+      expect(requests).toHaveLength(1);
+      expect(requests[0].reasoning.effort).toBe("xhigh");
+      const chatResponse = await makeRequest(app, "GET", "/api/chats/native-tools-chat", {
+        cookie,
+      });
+      expect(await chatResponse.json()).toMatchObject({
+        lastModel: "gpt-6.1-terra",
+        reasoningEffort: "xhigh",
+      });
+      expect(requests[0].reasoning.summary).toBe("auto");
+      expect(requests[0].tools).toEqual([
+        { type: "web_search" },
+        { type: "code_interpreter", container: { type: "auto" } },
+        {
+          type: "image_generation",
+          model: "gpt-image-2.6-flare",
+          output_format: "png",
+          partial_images: 0,
+        },
+      ]);
+      expect(stream).not.toContain("tool_usage");
+      const usage = await makeRequest(app, "GET", "/api/admin/usage", { cookie });
+      const { users } = await usage.json();
+      expect(users[0]).toMatchObject({
+        totalTokens: 2,
+        tools: {
+          image: { count: 1, estimatedCost: 0.1582125 },
+          webSearch: { count: 1, estimatedCost: 0.01, hasEstimatedCount: false },
+        },
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      console.info = originalInfo;
+      if (originalDebug === undefined) delete process.env.OPENAI_DEBUG;
+      else process.env.OPENAI_DEBUG = originalDebug;
+    }
+  }
+);
 
 describe("background completion", () => {
   const chatId = "background-completion";
   const path = `/api/chats/${chatId}`;
   let app, cookie, memberCookie, providerSignal, finishResponse, originalFetch;
+  let originalDebug, originalInfo, logs, sendDelta, providerReady;
 
   beforeEach(async () => {
     resetDatabase();
@@ -124,7 +255,13 @@ describe("background completion", () => {
       authTag
     );
     dbUtils.createModel(provider, "gpt-6.1-terra", "GPT-6.1 Terra", true, "text");
+    originalDebug = process.env.OPENAI_DEBUG;
+    originalInfo = console.info;
+    logs = [];
+    process.env.OPENAI_DEBUG = "1";
+    console.info = (line) => logs.push(JSON.parse(line));
     originalFetch = globalThis.fetch;
+    providerReady = Promise.withResolvers();
     globalThis.fetch = async (_url, init) => {
       providerSignal = init.signal;
       const encoder = new TextEncoder();
@@ -134,12 +271,10 @@ describe("background completion", () => {
           const send = (event) =>
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
           send({ type: "response.output_item.added", item, output_index: 0 });
-          finishResponse = () => {
-            send({
-              type: "response.output_text.delta",
-              item_id: item.id,
-              delta: "Saved after leaving the chat.",
-            });
+          sendDelta = (delta) =>
+            send({ type: "response.output_text.delta", item_id: item.id, delta });
+          finishResponse = (delta = "Saved after leaving the chat.") => {
+            sendDelta(delta);
             send({ type: "response.output_item.done", item, output_index: 0 });
             send({
               type: "response.completed",
@@ -152,12 +287,112 @@ describe("background completion", () => {
           });
         },
       });
+      providerReady.resolve();
       return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
     };
   });
 
+  test("reopens the current stream with earlier chunks and receives later chunks live", async () => {
+    const generationId = crypto.randomUUID();
+    const streamPath = `${path}/stream?generationId=${generationId}`;
+    const initial = await start(generationId);
+    const decoder = new TextDecoder();
+    const readUntil = async (reader, text) => {
+      let buffer = "";
+      while (!buffer.includes(text)) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`Missing ${text} in stream`);
+        buffer += decoder.decode(value, { stream: true });
+      }
+      return buffer;
+    };
+    const initialReader = initial.body.getReader();
+    await readUntil(initialReader, '"type":"start"');
+    await providerReady.promise;
+    sendDelta("Earlier text. ");
+    await readUntil(initialReader, "Earlier text.");
+    await initialReader.cancel();
+    expect((await makeRequest(app, "GET", streamPath, { cookie: memberCookie })).status).toBe(404);
+    expect(
+      (await makeRequest(app, "GET", `${path}/stream?generationId=stale`, { cookie })).status
+    ).toBe(204);
+
+    const resumed = await makeRequest(app, "GET", streamPath, { cookie });
+    expect(resumed.status).toBe(200);
+    const resumedReader = resumed.body.getReader();
+    expect(await readUntil(resumedReader, "Earlier text.")).toContain('"type":"start"');
+    sendDelta("Live text. ");
+    expect(await readUntil(resumedReader, "Live text.")).toContain('"type":"text-delta"');
+    finishResponse("Final text.");
+    await readUntil(resumedReader, "[DONE]");
+    expect((await resumedReader.read()).done).toBe(true);
+    const saved = await makeRequest(app, "GET", `${path}/messages?latest=1`, { cookie });
+    expect((await saved.json()).messages).toMatchObject([
+      { content: "Earlier text. Live text. Final text." },
+    ]);
+    expect((await makeRequest(app, "GET", streamPath, { cookie })).status).toBe(204);
+  });
+
+  test("revises a user turn atomically and saves one new reply in its place", async () => {
+    const send = (role, content) =>
+      makeRequest(app, "POST", `${path}/messages`, { cookie, body: { role, content } }).then((r) =>
+        r.json()
+      );
+    const earlier = await send("user", "Earlier question");
+    await send("assistant", "Earlier answer");
+    const target = await send("user", "Original question");
+    const later = await send("assistant", "Obsolete answer");
+    const body = {
+      content: "Edited question",
+      expectedCreatedAt: target.createdAt,
+      expectedLastId: later.id,
+      expectedLastCreatedAt: later.createdAt,
+    };
+    const edit = (cookie, revision) =>
+      makeRequest(app, "PATCH", `${path}/messages/${target.id}`, { cookie, body: revision });
+    expect((await edit(memberCookie, body)).status).toBe(404);
+    expect((await edit(cookie, { ...body, expectedLastId: target.id })).status).toBe(409);
+    const revised = await edit(cookie, body);
+    expect(revised.status).toBe(200);
+    const { messages } = await revised.json();
+    expect(messages.map((m) => m.content)).toEqual([
+      "Earlier question",
+      "Earlier answer",
+      "Edited question",
+    ]);
+    expect(messages[0].id).toBe(earlier.id);
+    expect(messages.at(-1).id).toBe(target.id);
+    expect((await edit(cookie, body)).status).toBe(409);
+    const complete = (history) =>
+      makeRequest(app, "POST", `${path}/completion`, {
+        cookie,
+        body: {
+          model: "gpt-6.1-terra",
+          replyTo: { id: target.id, createdAt: history.at(-1).createdAt },
+          messages: history.map(({ id, role, content }) => ({ id, role, content })),
+        },
+      });
+    expect((await complete([target])).status).toBe(409);
+    const response = await complete(messages);
+    expect(response.status).toBe(200);
+    await providerReady.promise;
+    expect((await edit(cookie, body)).status).toBe(409);
+    finishResponse("New answer");
+    await response.text();
+    const history = await makeRequest(app, "GET", `${path}/messages`, { cookie });
+    expect((await history.json()).messages.map((m) => m.content)).toEqual([
+      "Earlier question",
+      "Earlier answer",
+      "Edited question",
+      "New answer",
+    ]);
+  });
+
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    console.info = originalInfo;
+    if (originalDebug === undefined) delete process.env.OPENAI_DEBUG;
+    else process.env.OPENAI_DEBUG = originalDebug;
   });
 
   async function start(generationId, signal) {
@@ -203,6 +438,14 @@ describe("background completion", () => {
         }),
       }),
     ]);
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        event: "client.detached",
+        reason: "browser_disconnected",
+        generationId,
+      })
+    );
+    expect(logs).toContainEqual(expect.objectContaining({ event: "chat.saved", generationId }));
   });
 
   test("only the owner can stop the current generation after reopening", async () => {
@@ -225,7 +468,15 @@ describe("background completion", () => {
     expect(providerSignal.aborted).toBe(true);
     for (let attempt = 0; attempt < 50; attempt += 1) {
       const detail = await makeRequest(app, "GET", path, { cookie });
-      if ((await detail.json()).generationId === null) return;
+      if ((await detail.json()).generationId === null) {
+        expect(logs).toContainEqual(
+          expect.objectContaining({ event: "chat.stop_requested", generationId, matched: true })
+        );
+        expect(logs).toContainEqual(
+          expect.objectContaining({ event: "stream.aborted", reason: "user_stop", generationId })
+        );
+        return;
+      }
       await Bun.sleep(5);
     }
     throw new Error("Stopped completion was not cleared");

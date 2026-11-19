@@ -61,23 +61,24 @@ const Modal = ({ isOpen = true, onClose, title, children }) => {
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="bg-theme-overlay/40 absolute inset-0 backdrop-blur-sm" onClick={onClose} />
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="bg-theme-overlay/40 backdrop-blur-xxs absolute inset-0" onClick={onClose} />
 
       <div
         ref={modalRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="bg-theme-canvas relative z-10 w-full max-w-md rounded-lg p-6 shadow-xl">
+        className="border-theme-border bg-theme-canvas relative max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl border p-5 shadow-xl sm:p-6">
         {/* Header */}
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-theme-text text-xl font-semibold">{title}</h2>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close"
-            className="text-theme-text-muted hover:bg-theme-surface hover:text-theme-text rounded-lg p-1">
-            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            className="text-theme-text-muted hover:bg-theme-surface-strong hover:text-theme-text focus-visible:outline-theme-primary cursor-pointer rounded-full p-1.5 transition-colors duration-75 focus-visible:outline-2 focus-visible:outline-offset-2">
+            <svg className="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"

@@ -122,6 +122,9 @@ const adminRoute = createRoute({
       search?.tab === "customize"
         ? search.tab
         : undefined,
+    usageStart: typeof search?.usageStart === "string" ? search.usageStart : undefined,
+    usageEnd: typeof search?.usageEnd === "string" ? search.usageEnd : undefined,
+    usagePeriod: search?.usagePeriod === "all" ? "all" : undefined,
   }),
   component: () => (
     <Suspense fallback={<LoadingSpinner />}>

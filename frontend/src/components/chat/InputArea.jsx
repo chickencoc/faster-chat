@@ -267,7 +267,7 @@ const InputArea = ({
       onDragOver={handleDrag}
       onDrop={disabled || uploading ? undefined : handleDrop}>
       {dragActive && (
-        <div className="bg-theme-surface/80 pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl backdrop-blur-sm">
+        <div className="bg-theme-surface/80 pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl backdrop-blur-xxs">
           <div className="text-theme-primary flex items-center gap-2">
             <Paperclip size={20} />
             <span className="text-sm font-medium">Drop files to attach</span>

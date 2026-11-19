@@ -22,11 +22,11 @@ const OPENAI_IMAGE_MODELS = {
  * Fetch the models.dev database
  * Caches in memory until the next midnight in Korea.
  */
-export async function fetchModelsDevDatabase() {
+export async function fetchModelsDevDatabase({ force = false } = {}) {
   const now = Date.now();
 
   // Return cached if still valid
-  if (cachedDatabase && koreaDay(now) === koreaDay(lastFetchTime)) {
+  if (!force && cachedDatabase && koreaDay(now) === koreaDay(lastFetchTime)) {
     return cachedDatabase;
   }
 
@@ -54,7 +54,7 @@ export async function fetchModelsDevDatabase() {
   } catch (error) {
     console.error("Error fetching models.dev:", error.message);
     // Return cached data if available, even if expired
-    if (cachedDatabase) {
+    if (!force && cachedDatabase) {
       console.log("Using expired cache due to fetch error");
       return cachedDatabase;
     }

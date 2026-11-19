@@ -37,6 +37,11 @@ export function hasTextContent(message) {
   return message?.parts?.some((part) => part.type === "text" && part.text?.trim());
 }
 
+export function imagePromptPrefix(message) {
+  if (message.role !== "user" || (!message.metadata?.imageRequest && message.model)) return "";
+  return extractTextContent(message).match(/^\[Image (?:Generation|Edit)\] /)?.[0] ?? "";
+}
+
 export function deduplicateMessages(messages) {
   const seenIds = new Set();
 

@@ -77,7 +77,7 @@ const CustomizeTab = () => {
                   type="text"
                   value={localAppName}
                   onInput={(e) => setLocalAppName(e.target.value)}
-                  placeholder="Faster Chat"
+                  placeholder="Ducking Chat"
                   maxLength={UI_CONSTANTS.APP_NAME_MAX_LENGTH}
                   className="border-theme-surface-strong bg-theme-canvas text-theme-text placeholder-theme-text-muted focus:border-theme-primary w-full rounded-lg border px-4 py-2 text-sm focus:outline-none"
                 />

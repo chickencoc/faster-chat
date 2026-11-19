@@ -254,7 +254,7 @@ describe("batch generation", () => {
       return {
         buffer: Buffer.from("image"),
         mimeType: "image/png",
-        usage: { inputTokens: 35, outputTokens: 65, totalTokens: 100 },
+        usage: { input_tokens: 35, output_tokens: 65, total_tokens: 100 },
       };
     };
 
@@ -268,9 +268,11 @@ describe("batch generation", () => {
     ]);
     const usage = await makeRequest(app, "GET", "/api/admin/usage", { cookie: adminCookie });
     const { users } = await usage.json();
-    expect(users[0].models).toMatchObject([
-      { model: "gpt-image-2.6-flare", inputTokens: 35, outputTokens: 65, totalTokens: 100 },
-    ]);
+    expect(users[0]).toMatchObject({
+      models: [],
+      totalTokens: 0,
+      tools: { image: { count: 1, estimatedCost: 0.002125, hasUnpricedUsage: false } },
+    });
   });
 
   test("reports total failure with 502 and creates no file rows", async () => {

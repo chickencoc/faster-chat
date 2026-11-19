@@ -18,6 +18,11 @@ settingsRouter.get("/", async (c) => {
   return c.json(normalizeAppSettings(settings));
 });
 
+settingsRouter.get("/usage", ensureSession, (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json(dbUtils.getAccountTokenUsage(c.get("user").id));
+});
+
 settingsRouter.put("/", ensureSession, requireRole("admin"), async (c) => {
   const body = await c.req.json();
   const updates = UpdateSettingsSchema.parse(body);

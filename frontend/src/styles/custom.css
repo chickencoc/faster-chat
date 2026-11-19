@@ -1,4 +1,24 @@
 @layer components {
+  .citation-label {
+    max-width: 100%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .citation-link[data-pan]:is(:hover, :focus-visible) .citation-label {
+      max-width: none;
+      animation: citation-pan 4.5s linear 1 forwards;
+    }
+  }
+
+  @keyframes citation-pan {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(var(--citation-pan-distance), 0, 0);
+    }
+  }
+
   /* Themed Switch Component */
   .switch-pseudo::before,
   .switch-pseudo::after {
@@ -162,5 +182,12 @@
   .markdown-prose p,
   .markdown-prose .markdown-block {
     line-height: 1.7;
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    font-size: 0.75rem; /* 4 */
   }
 }

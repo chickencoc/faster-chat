@@ -1,5 +1,5 @@
 import { memo, useState, useEffect } from "@preact/compat";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkMath from "remark-math";
 import remarkGfm from "remark-gfm";
 import rehypeKatex from "rehype-katex";
@@ -56,7 +56,7 @@ const ToolbarButton = ({ onClick, icon: Icon, title, ariaLabel, active = false }
  */
 const CodeBlock = ({ inline, className, children, node }) => {
   const [copied, setCopied] = useState(false);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const [highlightedHtml, setHighlightedHtml] = useState(null);
   const showLineNumbers = useThemeStore((state) => state.showCodeLineNumbers);
 
@@ -70,9 +70,7 @@ const CodeBlock = ({ inline, className, children, node }) => {
   // Inline code - no highlighting needed
   if (isInline) {
     return (
-      <code className="bg-theme-surface-strong rounded px-1.5 py-0.5 text-sm font-medium">
-        {children}
-      </code>
+      <code className="bg-theme-surface-strong rounded px-1.5 py-0.5 font-medium">{children}</code>
     );
   }
 
@@ -206,30 +204,42 @@ const MARKDOWN_COMPONENTS = {
       {children}
     </td>
   ),
-  a: ({ href, children }) =>
+  a: ({ href, download, children }) =>
     href ? (
       <a
         href={href}
-        target="_blank"
+        download={download}
+        target={download ? undefined : "_blank"}
         rel="noreferrer noopener"
         className="text-theme-blue inline-flex items-center gap-1 underline-offset-4 hover:underline">
         {children}
-        <ExternalLink className="h-3 w-3" />
+        {download ? <Download className="h-3 w-3" /> : <ExternalLink className="h-3 w-3" />}
       </a>
     ) : (
       children
     ),
 };
 
-/**
- * Markdown renderer with syntax highlighting and LaTeX support.
- * Memoized to prevent unnecessary re-renders during parent updates.
- */
-export const MarkdownContent = memo(({ content }) => (
+function resolveDownload(url, key, node, downloads) {
+  if (key !== "href" || !/^(?:sandbox:)?\/mnt\/data\//.test(url)) return defaultUrlTransform(url);
+  let filename;
+  try {
+    filename = decodeURIComponent(url.split(/[?#]/, 1)[0].split("/").pop()).normalize();
+  } catch {
+    return "";
+  }
+  const matches = downloads.filter((file) => file.filename.normalize() === filename);
+  if (matches.length !== 1) return "";
+  node.properties.download = matches[0].filename;
+  return matches[0].href;
+}
+
+export const MarkdownContent = memo(({ content, downloads }) => (
   <div className="markdown-prose">
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={REHYPE_PLUGINS}
+      urlTransform={downloads && ((url, key, node) => resolveDownload(url, key, node, downloads))}
       components={MARKDOWN_COMPONENTS}>
       {content}
     </ReactMarkdown>
