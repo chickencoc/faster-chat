@@ -29,69 +29,6 @@ import MoveToFolderModal from "./MoveToFolderModal";
 
 const CHAT_ITEM_HEIGHT = 44; // Height of each chat item in pixels
 
-const DATE_HEADER_HEIGHT = 32;
-
-const DATE_GROUP_ORDER = ["today", "yesterday", "previousWeek", "previousMonth", "older"];
-const DATE_GROUP_LABELS = {
-  today: "Today",
-  yesterday: "Yesterday",
-  previousWeek: "Previous 7 Days",
-  previousMonth: "Previous 30 Days",
-  older: "Older",
-};
-
-/**
- * Create a flat list of chats with date headers for virtualization.
- * Returns array of { type: 'header' | 'chat', ... }
- */
-const createVirtualizedListWithHeaders = (chats) => {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const weekAgo = new Date(today);
-  weekAgo.setDate(weekAgo.getDate() - 7);
-  const monthAgo = new Date(today);
-  monthAgo.setDate(monthAgo.getDate() - 30);
-
-  const groups = {
-    today: [],
-    yesterday: [],
-    previousWeek: [],
-    previousMonth: [],
-    older: [],
-  };
-
-  chats.forEach((chatItem) => {
-    const chatDate = new Date(chatItem.item.updatedAt || chatItem.item.createdAt);
-
-    if (chatDate >= today) {
-      groups.today.push(chatItem);
-    } else if (chatDate >= yesterday) {
-      groups.yesterday.push(chatItem);
-    } else if (chatDate >= weekAgo) {
-      groups.previousWeek.push(chatItem);
-    } else if (chatDate >= monthAgo) {
-      groups.previousMonth.push(chatItem);
-    } else {
-      groups.older.push(chatItem);
-    }
-  });
-
-  // Build flat list with headers
-  const items = [];
-  DATE_GROUP_ORDER.forEach((groupKey) => {
-    if (groups[groupKey].length > 0) {
-      items.push({ type: "header", label: DATE_GROUP_LABELS[groupKey], key: groupKey });
-      groups[groupKey].forEach((chatItem) => {
-        items.push({ type: "chat", ...chatItem });
-      });
-    }
-  });
-
-  return items;
-};
-
 // Chat item component - extracted for reuse in pinned and recent sections
 const ChatItem = ({
   chat,
@@ -256,22 +193,13 @@ const VirtualizedChatList = ({
   onRenameChange,
   onRenameSubmit,
   onRenameKeyDown,
-  showDateHeaders = false,
 }) => {
   const parentRef = useRef(null);
 
-  // Create list with headers if enabled
-  const listItems = showDateHeaders ? createVirtualizedListWithHeaders(chats) : chats;
-
   const virtualizer = useVirtualizer({
-    count: listItems.length,
+    count: chats.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: (index) => {
-      if (showDateHeaders && listItems[index]?.type === "header") {
-        return DATE_HEADER_HEIGHT;
-      }
-      return CHAT_ITEM_HEIGHT;
-    },
+    estimateSize: () => CHAT_ITEM_HEIGHT,
     overscan: 10,
   });
 
@@ -286,30 +214,7 @@ const VirtualizedChatList = ({
           position: "relative",
         }}>
         {items.map((virtualRow) => {
-          const listItem = listItems[virtualRow.index];
-
-          // Render date header
-          if (listItem.type === "header") {
-            return (
-              <div
-                key={listItem.key}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: `${virtualRow.size}px`,
-                  transform: `translateY(${virtualRow.start}px)`,
-                }}>
-                <div className="text-theme-overlay flex h-full items-center px-2 text-xs font-bold tracking-widest uppercase opacity-70">
-                  {listItem.label}
-                </div>
-              </div>
-            );
-          }
-
-          // Render chat item
-          const { item: chat, highlighted } = showDateHeaders ? listItem : listItem;
+          const { item: chat, highlighted } = chats[virtualRow.index];
           return (
             <div
               key={chat.id}
@@ -647,12 +552,13 @@ const Sidebar = () => {
             </div>
           )}
 
+          <h2 className="text-theme-overlay px-2 py-2 text-xs font-bold tracking-widest uppercase opacity-70">
+            CHAT
+          </h2>
+
           {/* Pinned Section */}
           {pinnedChats.length > 0 && !searchQuery && (
             <>
-              <div className="text-theme-overlay px-2 py-2 text-xs font-bold tracking-widest uppercase opacity-70">
-                Pinned
-              </div>
               {pinnedChats.map(({ item: chat, highlighted }) => (
                 <ChatItem
                   key={chat.id}
@@ -677,13 +583,6 @@ const Sidebar = () => {
             </>
           )}
 
-          {/* Search Results Header */}
-          {searchQuery && (
-            <div className="text-theme-overlay px-2 py-2 text-xs font-bold tracking-widest uppercase opacity-70">
-              Results ({filteredChats.length})
-            </div>
-          )}
-
           {recentChats.length === 0 && pinnedChats.length === 0 && (
             <div className="text-theme-overlay bg-theme-surface/20 border-theme-surface/30 mx-2 rounded-lg border border-dashed py-8 text-center text-sm italic">
               {searchQuery ? "No matching chats found." : "No history found."}
@@ -691,7 +590,6 @@ const Sidebar = () => {
           )}
         </div>
 
-        {/* Virtualized Chat List with date headers */}
         {(searchQuery ? filteredChats : recentChats).length > 0 && (
           <div className="flex min-h-0 flex-1 flex-col px-4">
             <VirtualizedChatList
@@ -706,7 +604,6 @@ const Sidebar = () => {
               onRenameChange={(value) => setRenaming((prev) => (prev ? { ...prev, value } : null))}
               onRenameSubmit={handleRenameSubmit}
               onRenameKeyDown={handleRenameKeyDown}
-              showDateHeaders={!searchQuery}
             />
           </div>
         )}

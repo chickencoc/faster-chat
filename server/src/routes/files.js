@@ -19,6 +19,7 @@ import {
   FILE_CONFIG,
 } from "../lib/fileUtils.js";
 import { validateImageDimensions } from "../lib/imageValidation.js";
+import { validatePdf } from "../lib/pdfValidation.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,6 +65,14 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
   // Read file contents
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
+
+  if (classification?.category === FILE_CATEGORIES.PDF) {
+    try {
+      await validatePdf(buffer);
+    } catch (error) {
+      return c.json({ error: error.message }, HTTP_STATUS.BAD_REQUEST);
+    }
+  }
 
   let imageDimensions = null;
   if (classification?.category === FILE_CATEGORIES.IMAGE) {
