@@ -14,7 +14,7 @@ export function useChatPersistence(chatId) {
   const createMessageMutation = useCreateMessageMutation();
   const { finishDraft } = useChatNavigation();
 
-  async function reviseUserMessage(message, content) {
+  async function reviseUserMessage(message, content, fileIds) {
     const key = chatKeys.messages(userId, chatId);
     let latest = messages?.at(-1);
     if (message.unsaved && !latest) {
@@ -42,6 +42,7 @@ export function useChatPersistence(chatId) {
     }
     const response = await chatsClient.reviseMessage(chatId, message.id, {
       content,
+      ...(fileIds && { fileIds }),
       expectedLastId: latest.id,
       expectedLastCreatedAt: latest.createdAt,
       expectedCreatedAt: message.createdAt,

@@ -114,7 +114,9 @@ async function fileToContentPart(file) {
 
     case FILE_CATEGORIES.TEXT_LIKE: {
       const fullText = fileBuffer.toString("utf8");
-      const displayText = fullText.slice(0, MAX_INLINE_TEXT_ATTACHMENT_CHARS);
+      const displayText = file.meta?.isLongMessage
+        ? fullText
+        : fullText.slice(0, MAX_INLINE_TEXT_ATTACHMENT_CHARS);
       const truncated = displayText.length < fullText.length;
       return inlineTextPart(
         file,

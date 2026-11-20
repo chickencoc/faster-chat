@@ -1,30 +1,7 @@
 import { useState } from "preact/hooks";
 import { FILE_CONSTANTS, formatFileSize } from "@faster-chat/shared";
 import { toast } from "sonner";
-import { API_BASE } from "@/lib/api";
-
-const UPLOAD_TOO_LARGE_MESSAGE = "파일 업로드 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.";
-
-async function uploadFile(file) {
-  const formData = new FormData();
-  formData.append("file", file);
-  const response = await fetch(`${API_BASE}/api/files`, {
-    method: "POST",
-    credentials: "include",
-    body: formData,
-  });
-  if (response.status === 413) {
-    throw new Error(UPLOAD_TOO_LARGE_MESSAGE);
-  }
-  const data = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(data?.error || `Upload failed (HTTP ${response.status})`);
-  }
-  if (!data?.id) {
-    throw new Error(`Invalid upload response (HTTP ${response.status})`);
-  }
-  return data;
-}
+import { uploadFile, UPLOAD_TOO_LARGE_MESSAGE } from "@/lib/filesClient";
 
 export function useFileUploader({ onFilesUploaded } = {}) {
   const [uploading, setUploading] = useState(false);
@@ -55,7 +32,7 @@ export function useFileUploader({ onFilesUploaded } = {}) {
     setUploading(true);
     setCurrentFile(uploadable.length === 1 ? uploadable[0].name : `${uploadable.length} files`);
 
-    const results = await Promise.allSettled(uploadable.map(uploadFile));
+    const results = await Promise.allSettled(uploadable.map((file) => uploadFile(file)));
     const uploaded = [];
     let rejectedForSize = false;
     results.forEach((r, i) => {

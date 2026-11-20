@@ -3,6 +3,9 @@ import { toast } from "sonner";
 import { useRef, useState } from "preact/hooks";
 import { useChatPersistence } from "./useChatPersistence";
 import { useChatStream } from "./useChatStream";
+import { MESSAGE_CONSTANTS } from "@faster-chat/shared";
+import { uploadFile } from "@/lib/filesClient";
+import { useChatQuote } from "@/state/useChatQuote";
 
 export function useChat({
   id: chatId,
@@ -60,14 +63,26 @@ export function useChat({
       model: generateImage ? undefined : model,
       metadata,
     };
-    if (!target) {
-      setInput("");
-      setInputFiles([]);
-    }
     stream.clearError();
 
     try {
-      const history = target ? await reviseUserMessage(target, trimmedContent) : null;
+      if (trimmedContent.length > MESSAGE_CONSTANTS.MAX_CONTENT_LENGTH) {
+        const file = await uploadFile(
+          new File([content], `message-${outgoing.id}.txt`, { type: "text/plain" }),
+          { source: "long-message" }
+        );
+        outgoing.content = "첨부한 텍스트 파일의 내용을 읽고 요청을 처리해주세요.";
+        outgoing.fileIds = [...fileIds, file.id];
+        if (pending.cancelled) return false;
+      }
+      if (!target) {
+        setInput("");
+        setInputFiles([]);
+        useChatQuote.getState().clearQuote(chatId);
+      }
+      const history = target
+        ? await reviseUserMessage(target, outgoing.content, outgoing.fileIds)
+        : null;
       let saved;
       if (history) {
         saved = history.at(-1);

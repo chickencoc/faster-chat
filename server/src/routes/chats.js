@@ -8,6 +8,7 @@ import { createRateLimiter } from "../middleware/rateLimiter.js";
 import { HTTP_STATUS } from "../lib/httpStatus.js";
 import {
   UI_CONSTANTS,
+  MESSAGE_CONSTANTS,
   getSystemPrompt,
   COMPLETION_CONSTANTS,
   WEB_SEARCH_CONSTANTS,
@@ -65,7 +66,7 @@ function isCurrentUserTurn(chatId, userId, replyTo) {
 const MessageSchema = z.object({
   id: z.string().optional(),
   role: z.enum(["user", "assistant", "system"]),
-  content: z.string().max(100000),
+  content: z.string().max(MESSAGE_CONSTANTS.MAX_CONTENT_LENGTH),
   model: z.string().optional(),
   fileIds: z.array(z.string()).optional(),
   metadata: z.record(z.string(), z.unknown()).nullish(),
@@ -378,7 +379,8 @@ chatsRouter.patch("/:chatId/messages/:messageId", async (c) => {
   const chatId = c.req.param("chatId");
   const revision = z
     .object({
-      content: z.string().trim().max(100000),
+      content: z.string().trim().max(MESSAGE_CONSTANTS.MAX_CONTENT_LENGTH),
+      fileIds: z.array(z.string()).optional(),
       expectedLastId: z.string(),
       expectedLastCreatedAt: z.number().int(),
       expectedCreatedAt: z.number().int(),
@@ -396,7 +398,7 @@ chatsRouter.patch("/:chatId/messages/:messageId", async (c) => {
     return c.json({ error: "A response is already being generated" }, HTTP_STATUS.CONFLICT);
   }
   const userId = c.get("user").id;
-  const files = revision.restore?.fileIds;
+  const files = revision.fileIds ?? revision.restore?.fileIds;
   if (files?.length && dbUtils.getFilesByIdsForUser(files, userId).length !== files.length) {
     return c.json({ error: "Invalid attachments" }, HTTP_STATUS.FORBIDDEN);
   }

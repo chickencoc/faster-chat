@@ -58,6 +58,10 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
     return c.json({ error: validation.error }, HTTP_STATUS.BAD_REQUEST);
   }
   const classification = validation.classification;
+  const isLongMessage =
+    formData.get("source") === "long-message" &&
+    classification.category === FILE_CATEGORIES.TEXT_LIKE &&
+    classification.extension === "txt";
 
   // Generate file ID
   const fileId = randomUUID();
@@ -92,6 +96,9 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
 
   const existing = dbUtils.getFileByUserIdAndHash(user.id, fileHash);
   if (existing) {
+    if (isLongMessage && !existing.meta?.isLongMessage) {
+      dbUtils.updateFileMetadata(existing.id, { ...existing.meta, isLongMessage: true });
+    }
     return c.json({
       id: existing.id,
       filename: existing.filename,
@@ -133,6 +140,7 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
         originalMimeType: classification?.originalMimeType ?? file.type,
         attachmentCategory: classification?.category ?? null,
         downloadPolicy: classification?.downloadPolicy ?? null,
+        ...(isLongMessage && { isLongMessage: true }),
         ...(imageDimensions || {}),
         uploadedAt: Date.now(),
       }

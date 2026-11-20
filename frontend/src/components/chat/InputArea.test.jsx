@@ -1,8 +1,9 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/preact";
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/preact";
 import { toast } from "sonner";
 import InputArea from "@/components/chat/InputArea";
 import MessageSelection from "@/components/chat/MessageSelection";
+import { useChatQuote } from "@/state/useChatQuote";
 
 let mockUploadFiles = null;
 
@@ -135,6 +136,7 @@ describe("InputArea", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useChatQuote.setState({ quote: null });
     mockDragActive = false;
     mockImageMode = false;
     mockImageCount = 1;
@@ -327,7 +329,15 @@ describe("InputArea", () => {
       expect.anything(),
       "> Selected context 1\n\n> Selected context 3\n\n> Selected context 4\n\n> Selected context 5\n\n> Selected context 6\n\nExplain this"
     );
-    expect(screen.queryByText("선택한 텍스트 1")).toBeNull();
+  });
+
+  test("keeps selected context when preparing or uploading a message fails", async () => {
+    useChatQuote.getState().addQuote(defaultProps.chatId, "Keep this context");
+    const handleSubmit = vi.fn().mockResolvedValue(false);
+    render(<InputArea {...defaultProps} input="Long input" handleSubmit={handleSubmit} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalled());
+    expect(useChatQuote.getState().quote.items[0].text).toBe("Keep this context");
   });
 
   describe("image-to-image reference attach", () => {

@@ -27,6 +27,7 @@ export const PROVIDER_DEFAULTS = {
 
 /** Message Processing Constants */
 export const MESSAGE_CONSTANTS = {
+  MAX_CONTENT_LENGTH: 100_000,
   /** Maximum messages to keep in history for context */
   MAX_HISTORY: 64,
 };

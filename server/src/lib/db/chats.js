@@ -222,7 +222,7 @@ export function createChatUtils({ db }) {
       chatId,
       userId,
       messageId,
-      { content, expectedLastId, expectedLastCreatedAt, expectedCreatedAt, restore }
+      { content, fileIds, expectedLastId, expectedLastCreatedAt, expectedCreatedAt, restore }
     ) {
       return db
         .transaction(() => {
@@ -239,7 +239,8 @@ export function createChatUtils({ db }) {
           ) {
             return { conflict: true };
           }
-          const files = target ? getMessageFileIds([messageId])[messageId] : restore.fileIds;
+          const files =
+            fileIds ?? (target ? getMessageFileIds([messageId])[messageId] : restore.fileIds);
           if (!content.trim() && !files?.length) return { empty: true };
           let boundary = target;
           if (!target && restore.after) {
@@ -262,6 +263,13 @@ export function createChatUtils({ db }) {
               Math.max(Date.now(), target.created_at + 1),
               messageId
             );
+            if (fileIds) {
+              db.prepare("DELETE FROM message_files WHERE message_id = ?").run(messageId);
+              const insert = db.prepare(
+                "INSERT INTO message_files (message_id, file_id, created_at) VALUES (?, ?, ?)"
+              );
+              for (const fileId of new Set(fileIds)) insert.run(messageId, fileId, Date.now());
+            }
           } else {
             this.createMessage(
               messageId,

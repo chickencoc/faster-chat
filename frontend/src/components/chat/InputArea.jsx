@@ -237,7 +237,6 @@ const InputArea = ({
     }
 
     handleSubmit(e, content);
-    useChatQuote.getState().clearQuote(chatId);
 
     // Reset textarea height when clearing input
     if (textareaRef.current) {
