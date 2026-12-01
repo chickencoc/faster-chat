@@ -62,14 +62,12 @@ export const FILE_CATEGORY_DEFINITIONS = {
   [FILE_CATEGORIES.IMAGE]: {
     extensions: ["jpg", "jpeg", "png", "gif", "webp"],
     mimeTypes: mimesForExtensions(["jpg", "jpeg", "png", "gif", "webp"]),
-    uploadAllowed: true,
     defaultStrategy: FILE_STRATEGIES.NATIVE_IMAGE,
     downloadPolicy: FILE_DOWNLOAD_POLICIES.INLINE_SAFE,
   },
   [FILE_CATEGORIES.PDF]: {
     extensions: ["pdf"],
     mimeTypes: mimesForExtensions(["pdf"]),
-    uploadAllowed: true,
     defaultStrategy: FILE_STRATEGIES.NATIVE_PDF,
     downloadPolicy: FILE_DOWNLOAD_POLICIES.INLINE_SAFE,
   },
@@ -112,21 +110,18 @@ export const FILE_CATEGORY_DEFINITIONS = {
       "yaml",
       "yml",
     ]),
-    uploadAllowed: true,
     defaultStrategy: FILE_STRATEGIES.INLINE_TEXT,
     downloadPolicy: FILE_DOWNLOAD_POLICIES.INLINE_SAFE,
   },
   [FILE_CATEGORIES.OFFICE_MODERN]: {
     extensions: ["docx", "xlsx", "pptx"],
     mimeTypes: mimesForExtensions(["docx", "xlsx", "pptx"]),
-    uploadAllowed: true,
     defaultStrategy: FILE_STRATEGIES.INLINE_OFFICE_TEXT,
     downloadPolicy: FILE_DOWNLOAD_POLICIES.ATTACHMENT_ONLY,
   },
   [FILE_CATEGORIES.OFFICE_LEGACY]: {
     extensions: ["doc", "xls", "ppt"],
     mimeTypes: mimesForExtensions(["doc", "xls", "ppt"]),
-    uploadAllowed: false,
     defaultStrategy: FILE_STRATEGIES.REJECT,
     downloadPolicy: FILE_DOWNLOAD_POLICIES.ATTACHMENT_ONLY,
   },
@@ -151,29 +146,7 @@ export const FILE_CONSTANTS = {
   SIZE_UNITS: ["Bytes", "KB", "MB", "GB"],
 };
 
-const UPLOADABLE_CATEGORIES = [
-  FILE_CATEGORIES.IMAGE,
-  FILE_CATEGORIES.PDF,
-  FILE_CATEGORIES.TEXT_LIKE,
-  FILE_CATEGORIES.OFFICE_MODERN,
-];
-
-const acceptExtensions = UPLOADABLE_CATEGORIES.flatMap(
-  (cat) => FILE_CATEGORY_DEFINITIONS[cat].extensions
-);
-
-const acceptMimes = [
-  ...new Set(UPLOADABLE_CATEGORIES.flatMap((cat) => FILE_CATEGORY_DEFINITIONS[cat].mimeTypes)),
-];
-
-export const ATTACHMENT_INPUT_ACCEPT = [
-  ...acceptMimes,
-  ...acceptExtensions.map((e) => `.${e}`),
-].join(",");
-
-export const ATTACHMENT_TITLE_TEXT =
-  "Attach images, PDFs, text/code files, CSV/JSON/Markdown, and modern Office documents. Text-like files are sent as text for broad model compatibility.";
-
 export function getMimeFromExtension(ext) {
-  return EXTENSION_TO_MIME[ext.toLowerCase()] || null;
+  const key = ext.toLowerCase();
+  return Object.hasOwn(EXTENSION_TO_MIME, key) ? EXTENSION_TO_MIME[key] : null;
 }

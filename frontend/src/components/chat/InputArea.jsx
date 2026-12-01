@@ -1,10 +1,5 @@
 import { useRef, useEffect, useState } from "preact/hooks";
-import {
-  UI_CONSTANTS,
-  IMAGE_GENERATION,
-  ATTACHMENT_INPUT_ACCEPT,
-  ATTACHMENT_TITLE_TEXT,
-} from "@faster-chat/shared";
+import { UI_CONSTANTS, IMAGE_GENERATION } from "@faster-chat/shared";
 import {
   Paperclip,
   Image,
@@ -82,7 +77,6 @@ const InputArea = ({
 
   const atReferenceCap = imageMode && selectedFiles.length >= IMAGE_GENERATION.MAX_REFERENCE_IMAGES;
   const fileInputDisabled = disabled || uploading || atReferenceCap;
-  const fileAccept = imageMode ? "image/*" : ATTACHMENT_INPUT_ACCEPT;
 
   const handleFiles = (files) => {
     const list = Array.from(files || []);
@@ -290,7 +284,7 @@ const InputArea = ({
           onChange={handleFileChange}
           disabled={fileInputDisabled}
           className="sr-only"
-          accept={fileAccept}
+          accept={imageMode ? "image/*" : undefined}
         />
 
         {uploading && currentFile && (
@@ -404,7 +398,7 @@ const InputArea = ({
                     ? "text-theme-muted/40 cursor-not-allowed opacity-50"
                     : "text-theme-muted hover:text-theme-text hover:bg-theme-surface-strong/50 cursor-pointer"
                 }`}
-                title={ATTACHMENT_TITLE_TEXT}
+                title={imageMode ? "Attach reference images" : "Attach files"}
                 aria-label="Add attachment">
                 <Paperclip size={18} />
               </label>

@@ -110,7 +110,6 @@ function categoryMatch(predicate) {
     if (predicate(catDef)) {
       return {
         category: catKey,
-        uploadAllowed: catDef.uploadAllowed,
         defaultStrategy: catDef.defaultStrategy,
         downloadPolicy: catDef.downloadPolicy,
       };
@@ -126,16 +125,12 @@ export function classifyAttachment({ filename, mimeType }) {
   const effectiveMimeType = isGenericMimeType(normalizedMimeType)
     ? getMimeFromExtension(extension) || normalizedMimeType
     : normalizedMimeType;
-  const effectiveMimeTypeLower = effectiveMimeType.toLowerCase();
-  const matched =
-    categoryMatch((catDef) =>
-      catDef.mimeTypes.some((mt) => mt.toLowerCase() === effectiveMimeTypeLower)
-    ) || categoryMatch((catDef) => catDef.extensions.includes(extension));
+  const mimeMatch = categoryMatch((catDef) => catDef.mimeTypes.includes(effectiveMimeType));
+  const matched = mimeMatch || categoryMatch((catDef) => catDef.extensions.includes(extension));
 
-  let category = matched?.category || FILE_CATEGORIES.UNKNOWN_BINARY;
-  let uploadAllowed = matched?.uploadAllowed || false;
-  let defaultStrategy = matched?.defaultStrategy || FILE_STRATEGIES.REJECT;
-  let downloadPolicy = matched?.downloadPolicy || FILE_DOWNLOAD_POLICIES.ATTACHMENT_ONLY;
+  const category = matched?.category || FILE_CATEGORIES.UNKNOWN_BINARY;
+  const defaultStrategy = matched?.defaultStrategy || FILE_STRATEGIES.REJECT;
+  let downloadPolicy = mimeMatch?.downloadPolicy || FILE_DOWNLOAD_POLICIES.ATTACHMENT_ONLY;
 
   const overlays = [];
   if (
@@ -151,10 +146,12 @@ export function classifyAttachment({ filename, mimeType }) {
     extension,
     originalMimeType,
     normalizedMimeType,
-    effectiveMimeType,
+    effectiveMimeType:
+      !mimeMatch && category === FILE_CATEGORIES.IMAGE
+        ? getMimeFromExtension(extension)
+        : effectiveMimeType,
     category,
     overlays,
-    uploadAllowed,
     defaultStrategy,
     downloadPolicy,
   };
@@ -166,19 +163,6 @@ export function validateFile({ mimeType, size, filename }) {
   }
 
   const classification = classifyAttachment({ filename, mimeType });
-
-  // Reject images carrying the unsafeActiveContent overlay (SVG today).
-  const isUnsafeImage =
-    classification.category === FILE_CATEGORIES.IMAGE &&
-    classification.overlays.includes("unsafeActiveContent");
-
-  if (!classification.uploadAllowed || isUnsafeImage) {
-    return {
-      valid: false,
-      error: `File type ${classification.effectiveMimeType || mimeType} (${filename}) is not allowed for upload.`,
-      classification,
-    };
-  }
 
   if (!validateFileSize(size)) {
     return {

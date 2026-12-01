@@ -273,12 +273,12 @@ describe("background completion", () => {
           send({ type: "response.output_item.added", item, output_index: 0 });
           sendDelta = (delta) =>
             send({ type: "response.output_text.delta", item_id: item.id, delta });
-          finishResponse = (delta = "Saved after leaving the chat.") => {
+          finishResponse = (delta = "Saved after leaving the chat.", outputTokens = 7) => {
             sendDelta(delta);
             send({ type: "response.output_item.done", item, output_index: 0 });
             send({
               type: "response.completed",
-              response: { usage: { input_tokens: 5, output_tokens: 7 } },
+              response: { usage: { input_tokens: 5, output_tokens: outputTokens } },
             });
             controller.close();
           };
@@ -309,8 +309,13 @@ describe("background completion", () => {
     const initialReader = initial.body.getReader();
     await readUntil(initialReader, '"type":"start"');
     await providerReady.promise;
+    sendDelta(" <thi");
+    sendDelta("nk>Thinking</thi");
+    sendDelta("nk>");
     sendDelta("Earlier text. ");
-    await readUntil(initialReader, "Earlier text.");
+    const initialText = await readUntil(initialReader, '"ttftMs":');
+    expect(initialText).toContain("Earlier text.");
+    const ttftMs = Number(initialText.match(/"ttftMs":(\d+)/)[1]);
     await initialReader.cancel();
     expect((await makeRequest(app, "GET", streamPath, { cookie: memberCookie })).status).toBe(404);
     expect(
@@ -320,15 +325,25 @@ describe("background completion", () => {
     const resumed = await makeRequest(app, "GET", streamPath, { cookie });
     expect(resumed.status).toBe(200);
     const resumedReader = resumed.body.getReader();
-    expect(await readUntil(resumedReader, "Earlier text.")).toContain('"type":"start"');
+    const replay = await readUntil(resumedReader, '"ttftMs":');
+    expect(replay).toContain('"type":"start"');
+    expect(replay).toContain("Earlier text.");
+    expect(replay).toContain(`"ttftMs":${ttftMs}`);
+    expect(replay).not.toContain('"durationMs"');
     sendDelta("Live text. ");
     expect(await readUntil(resumedReader, "Live text.")).toContain('"type":"text-delta"');
-    finishResponse("Final text.");
-    await readUntil(resumedReader, "[DONE]");
+    finishResponse("Final text.", 0);
+    const end = await readUntil(resumedReader, "[DONE]");
+    const finish = end.split("\n").find((line) => line.startsWith('data: {"type":"finish",'));
+    const { durationMs } = JSON.parse(finish.slice(6)).messageMetadata.stats;
+    expect(durationMs).toBeGreaterThanOrEqual(ttftMs);
     expect((await resumedReader.read()).done).toBe(true);
     const saved = await makeRequest(app, "GET", `${path}/messages?latest=1`, { cookie });
     expect((await saved.json()).messages).toMatchObject([
-      { content: "Earlier text. Live text. Final text." },
+      {
+        content: " <think>Thinking</think>Earlier text. Live text. Final text.",
+        metadata: { stats: { ttftMs, durationMs } },
+      },
     ]);
     expect((await makeRequest(app, "GET", streamPath, { cookie })).status).toBe(204);
   });

@@ -1,6 +1,6 @@
 import { MarkdownContent } from "@/components/markdown/MarkdownRenderer";
 import { extractTextContent } from "@/lib/messageUtils";
-import { formatTokenStats } from "@/lib/tokenStats";
+import { formatDuration, formatTokenStats } from "@/lib/tokenStats";
 import { useThemeStore } from "@/state/useThemeStore";
 import { memo } from "@preact/compat";
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
@@ -81,6 +81,7 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate, onResend, canRet
   const showActions = onRegenerate || (!isStreaming && content);
   const hasAttachments = message.fileIds && message.fileIds.length > 0;
   const modelName = message.model;
+  const durationMs = message.metadata?.stats?.durationMs;
   const hasThinking = thinking.length > 0;
   const activeToolCall = message.parts?.find(
     (p) => p.type === "tool-invocation" && p.state === "call"
@@ -108,8 +109,13 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate, onResend, canRet
           className="text-theme-text relative min-w-0 overflow-hidden p-3 pt-0 leading-relaxed"
           style={{ boxShadow: "var(--shadow-depth-sm)" }}>
           {modelName && (
-            <div className="mb-4">
+            <div className="mb-4 flex flex-wrap items-baseline gap-x-2">
               <span className="text-theme-text text-lg font-bold">{modelName}</span>
+              {!isStreaming && Number.isFinite(durationMs) && (
+                <span className="text-theme-text-muted text-xs">
+                  Completed in {formatDuration(durationMs)}
+                </span>
+              )}
             </div>
           )}
 

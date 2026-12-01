@@ -3,8 +3,33 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import MessageList from "./MessageList";
 import { afterEach, expect, test, vi } from "vitest";
 import MessageItem from "./MessageItem";
+import { useThemeStore } from "@/state/useThemeStore";
 
 afterEach(() => vi.useRealTimers());
+
+test("shows the total duration beside the model only after completion, even with token stats off", () => {
+  const previous = useThemeStore.getState().showTokenStats;
+  useThemeStore.setState({ showTokenStats: false });
+  try {
+    const message = { role: "assistant", model: "Test model", parts: [] };
+    const view = render(<MessageItem message={message} isStreaming />);
+    const model = view.getByText("Test model");
+    expect(model.nextElementSibling).toBeNull();
+    const reply = {
+      ...message,
+      parts: [{ type: "text", text: "Hello" }],
+      metadata: { stats: { ttftMs: 2400, durationMs: 9000 } },
+    };
+    view.rerender(<MessageItem message={reply} isStreaming />);
+    expect(model.nextElementSibling).toBeNull();
+    view.rerender(<MessageItem message={reply} />);
+    expect(model.nextElementSibling.textContent).toBe("Completed in 9.0s");
+    view.rerender(<MessageItem message={{ ...reply, metadata: { stats: { ttftMs: 2400 } } }} />);
+    expect(model.nextElementSibling).toBeNull();
+  } finally {
+    useThemeStore.setState({ showTokenStats: previous });
+  }
+});
 
 test.each([
   ["2026-11-20T10:57", "2026-11-20T18:00", "Today at 10:57 AM"],

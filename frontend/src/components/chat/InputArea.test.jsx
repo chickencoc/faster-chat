@@ -348,11 +348,11 @@ describe("InputArea", () => {
       expect(fileInput.accept).toBe("image/*");
     });
 
-    test("text mode keeps the general attachment accept filter", () => {
+    test("text mode allows choosing files of any type", () => {
       mockImageMode = false;
       render(<InputArea {...defaultProps} supportsImageToImage={true} />);
       const fileInput = document.getElementById("chat-input-file-upload");
-      expect(fileInput.accept).not.toBe("image/*");
+      expect(fileInput.hasAttribute("accept")).toBe(false);
     });
 
     test("hides the attach control in image mode when the model cannot edit", () => {

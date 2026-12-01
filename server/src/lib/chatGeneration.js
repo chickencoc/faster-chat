@@ -79,7 +79,51 @@ export function keepGenerationRunning(response, onDone, debug, isOpenAI = false)
   return { response: original, reconnect: () => connect(true) };
 }
 
-export function getCompletedMessage(message, { startedAt, ttftMs }) {
+// Some local models stream reasoning inside <think> blocks instead of reasoning parts.
+export function createAnswerTextDetector() {
+  const open = "<think>";
+  const close = "</think>";
+  let pending = "";
+  let thinking = false;
+  return (delta) => {
+    let text = pending + delta;
+    while (true) {
+      if (thinking) {
+        const end = text.indexOf(close);
+        if (end < 0) {
+          pending = text.slice(1 - close.length);
+          return false;
+        }
+        text = text.slice(end + close.length);
+        thinking = false;
+      }
+      text = text.trimStart();
+      if (!text.startsWith(open)) {
+        if (!open.startsWith(text)) return true;
+        pending = text;
+        return false;
+      }
+      thinking = true;
+      text = text.slice(open.length);
+    }
+  };
+}
+
+export function getCompletionStats(usage, startedAt, ttftMs) {
+  const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
+  if (!usage?.outputTokens) return { ttftMs, durationMs };
+
+  const generationMs = Math.max(1, durationMs - (ttftMs ?? 0));
+  return {
+    ttftMs,
+    durationMs,
+    inputTokens: usage.inputTokens ?? null,
+    outputTokens: usage.outputTokens,
+    tokensPerSecond: Math.round((usage.outputTokens * 10000) / generationMs) / 10,
+  };
+}
+
+export function getCompletedMessage(message) {
   const content = message.parts
     .filter((part) => part.type === "text")
     .map((part) => part.text)
@@ -98,18 +142,7 @@ export function getCompletedMessage(message, { startedAt, ttftMs }) {
     .filter((part) => part.type === "reasoning" && part.text.trim())
     .map((part) => part.text);
 
-  const usage = message.metadata?.usage;
-  const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
-  const generationMs = Math.max(1, durationMs - (ttftMs ?? 0));
-  const stats = usage?.outputTokens
-    ? {
-        inputTokens: usage.inputTokens ?? null,
-        outputTokens: usage.outputTokens,
-        ttftMs,
-        durationMs,
-        tokensPerSecond: Math.round((usage.outputTokens * 10000) / generationMs) / 10,
-      }
-    : null;
+  const stats = message.metadata?.stats;
 
   return {
     content,

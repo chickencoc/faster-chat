@@ -131,30 +131,29 @@ describe("fileUtils", () => {
       expect(result.classification.category).toBe(FILE_CATEGORIES.IMAGE);
     });
 
-    test("rejects legacy .doc file", () => {
+    test("accepts legacy .doc file", () => {
       const result = validateFile({
         mimeType: "application/msword",
         size: 1024,
         filename: "report.doc",
       });
-      expect(result.valid).toBe(false);
+      expect(result.valid).toBe(true);
       expect(result.classification.category).toBe(FILE_CATEGORIES.OFFICE_LEGACY);
-      expect(result.classification.uploadAllowed).toBe(false);
     });
 
-    test("rejects unknown binary file", () => {
+    test("accepts unknown binary file", () => {
       const result = validateFile({
         mimeType: "application/octet-stream",
         size: 1024,
         filename: "file.bin",
       });
-      expect(result.valid).toBe(false);
+      expect(result.valid).toBe(true);
       expect(result.classification.category).toBe(FILE_CATEGORIES.UNKNOWN_BINARY);
     });
 
-    test("rejects SVG as unsafe active image content", () => {
+    test("accepts SVG and marks it as unsafe for inline delivery", () => {
       const result = validateFile({ mimeType: "image/svg+xml", size: 1024, filename: "icon.svg" });
-      expect(result.valid).toBe(false);
+      expect(result.valid).toBe(true);
       expect(result.classification.category).toBe(FILE_CATEGORIES.UNKNOWN_BINARY);
       expect(result.classification.overlays).toContain("unsafeActiveContent");
     });
@@ -249,7 +248,6 @@ describe("fileUtils", () => {
       expect(result.category).toBe(FILE_CATEGORIES.TEXT_LIKE);
       expect(result.effectiveMimeType).toBe("text/html");
       expect(result.overlays).toContain("unsafeActiveContent");
-      expect(result.uploadAllowed).toBe(true);
       expect(result.downloadPolicy).toBe(FILE_DOWNLOAD_POLICIES.TEXT_ATTACHMENT_ONLY);
     });
 
@@ -260,14 +258,12 @@ describe("fileUtils", () => {
       });
       expect(result.category).toBe(FILE_CATEGORIES.TEXT_LIKE);
       expect(result.extension).toBe("csv");
-      expect(result.uploadAllowed).toBe(true);
       expect(result.overlays).not.toContain("unsafeActiveContent");
     });
 
     test("classifies .doc with application/msword as officeLegacy", () => {
       const result = classifyAttachment({ filename: "report.doc", mimeType: "application/msword" });
       expect(result.category).toBe(FILE_CATEGORIES.OFFICE_LEGACY);
-      expect(result.uploadAllowed).toBe(false);
       expect(result.defaultStrategy).toBe(FILE_STRATEGIES.REJECT);
     });
 
@@ -277,20 +273,22 @@ describe("fileUtils", () => {
         mimeType: "application/octet-stream",
       });
       expect(result.category).toBe(FILE_CATEGORIES.UNKNOWN_BINARY);
-      expect(result.uploadAllowed).toBe(false);
+    });
+
+    test("keeps an unrecognized MIME download-only even with a text extension", () => {
+      const result = classifyAttachment({ filename: "notes.txt", mimeType: "application/xhtml+xml" });
+      expect(result.downloadPolicy).toBe(FILE_DOWNLOAD_POLICIES.ATTACHMENT_ONLY);
     });
 
     test("classifies image/jpeg correctly", () => {
       const result = classifyAttachment({ filename: "photo.jpg", mimeType: "image/jpeg" });
       expect(result.category).toBe(FILE_CATEGORIES.IMAGE);
-      expect(result.uploadAllowed).toBe(true);
       expect(result.defaultStrategy).toBe(FILE_STRATEGIES.NATIVE_IMAGE);
     });
 
     test("classifies application/pdf correctly", () => {
       const result = classifyAttachment({ filename: "document.pdf", mimeType: "application/pdf" });
       expect(result.category).toBe(FILE_CATEGORIES.PDF);
-      expect(result.uploadAllowed).toBe(true);
       expect(result.defaultStrategy).toBe(FILE_STRATEGIES.NATIVE_PDF);
     });
 
@@ -341,7 +339,6 @@ describe("fileUtils", () => {
     test("classifies .docx as officeModern", () => {
       const result = classifyAttachment({ filename: "report.docx", mimeType: "" });
       expect(result.category).toBe(FILE_CATEGORIES.OFFICE_MODERN);
-      expect(result.uploadAllowed).toBe(true);
     });
 
     test("classifies .xlsx as officeModern", () => {

@@ -9,7 +9,7 @@
  *  - Cascade delete: chat → messages
  *  - Input validation limits (message content length, chat title, pagination)
  *  - Concurrent operations (race conditions)
- *  - SVG / executable file upload rejection
+ *  - Download-only handling for SVG and executable files
  *  - Zero-byte file upload rejection
  *  - Unicode / emoji handling
  *  - Null byte injection in filenames
@@ -429,18 +429,19 @@ describe("file security: dangerous file types", () => {
     });
   }
 
-  test("SVG upload is rejected (XSS risk)", async () => {
-    const res = await uploadFile(
-      "icon.svg",
-      "image/svg+xml",
-      '<svg><script>alert("xss")</script></svg>'
-    );
-    expect(res.status).toBe(400);
-  });
-
-  test("executable file upload is rejected", async () => {
-    const res = await uploadFile("malware.exe", "application/x-msdownload", "MZ\x90\x00");
-    expect(res.status).toBe(400);
+  test.each([
+    ["icon.svg", "image/svg+xml", "<svg/>"],
+    ["program.exe", "application/x-msdownload", "binary fixture"],
+  ])("%s is served as a download", async (name, type, content) => {
+    const res = await uploadFile(name, type, content);
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const download = await makeRequest(app, "GET", `/api/files/${id}/content`, {
+      cookie: adminCookie,
+    });
+    expect(download.status).toBe(200);
+    expect(download.headers.get("Content-Disposition")).toStartWith("attachment;");
+    expect(download.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
   test("zero-byte file upload is rejected", async () => {

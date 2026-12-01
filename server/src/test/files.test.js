@@ -349,31 +349,21 @@ describe("file routes", () => {
       expect(res.status).toBe(200);
     });
 
-    it("rejects a legacy .doc upload", async () => {
-      const res = await uploadFile(app, adminCookie, {
-        name: "report.doc",
-        type: "application/msword",
-        content: Buffer.from("legacy"),
+    it.each([
+      ["report.doc", "application/msword", Buffer.from("legacy")],
+      ["blob.bin", "application/octet-stream", Buffer.from([0x00, 0x01, 0x02])],
+      ["no-extension", "", Buffer.from("extensionless upload")],
+      ["file.constructor", "application/octet-stream", Buffer.from("unknown extension")],
+    ])("uploads and downloads %s unchanged", async (name, type, content) => {
+      const res = await uploadFile(app, adminCookie, { name, type, content });
+      expect(res.status).toBe(200);
+      const { id } = await res.json();
+      const download = await makeRequest(app, "GET", `/api/files/${id}/content`, {
+        cookie: adminCookie,
       });
-      expect(res.status).toBe(400);
-    });
-
-    it("rejects an unknown binary upload", async () => {
-      const res = await uploadFile(app, adminCookie, {
-        name: "blob.bin",
-        type: "application/octet-stream",
-        content: Buffer.from([0x00, 0x01, 0x02]),
-      });
-      expect(res.status).toBe(400);
-    });
-
-    it("rejects an SVG upload (unsafe active content)", async () => {
-      const res = await uploadFile(app, adminCookie, {
-        name: "icon.svg",
-        type: "image/svg+xml",
-        content: Buffer.from("<svg/>"),
-      });
-      expect(res.status).toBe(400);
+      expect(download.status).toBe(200);
+      expect(download.headers.get("Content-Disposition")).toStartWith("attachment;");
+      expect(Buffer.from(await download.arrayBuffer())).toEqual(content);
     });
 
     it("persists Phase 2 classification metadata in meta", async () => {

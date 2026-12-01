@@ -30,7 +30,12 @@ import {
 } from "../lib/openAIDebug.js";
 import { createGeneratedFileTransform } from "../lib/generatedFiles.js";
 import { createGeneratedImageTransform } from "../lib/generatedImages.js";
-import { getCompletedMessage, keepGenerationRunning } from "../lib/chatGeneration.js";
+import {
+  createAnswerTextDetector,
+  getCompletedMessage,
+  getCompletionStats,
+  keepGenerationRunning,
+} from "../lib/chatGeneration.js";
 import { humanizeProviderError } from "../lib/providerErrors.js";
 import { preflightAttachments } from "../lib/fileUtils.js";
 import { ENDPOINT_RATE_LIMITS } from "../lib/constants.js";
@@ -522,6 +527,7 @@ chatsRouter.post(
     const user = c.get("user");
     const chatId = c.req.param("chatId");
     const requestedAt = Date.now();
+    const startedAt = performance.now();
     let generation;
     let isOpenAI = false;
     let debug;
@@ -713,7 +719,7 @@ chatsRouter.post(
         modelId,
         nativeOpenAI ? validated.reasoningEffort : null
       );
-      const startedAt = performance.now();
+      const hasAnswerText = createAnswerTextDetector();
       let ttftMs = null;
       let streamError = false;
       const abortSignal = AbortSignal.any([
@@ -831,7 +837,7 @@ chatsRouter.post(
             });
             return;
           }
-          const completed = getCompletedMessage(responseMessage, { startedAt, ttftMs });
+          const completed = getCompletedMessage(responseMessage);
           if (!completed) {
             debug?.log("chat.save_skipped", { reason: "empty_response" });
             return;
@@ -862,11 +868,15 @@ chatsRouter.post(
           });
         },
         messageMetadata: ({ part }) => {
-          if (part.type === "text-delta" && ttftMs == null) {
+          if (part.type === "text-delta" && ttftMs == null && hasAnswerText(part.text)) {
             ttftMs = Math.round(performance.now() - startedAt);
+            return { stats: { ttftMs } };
           }
           if (part.type !== "finish") return undefined;
           return {
+            ...(!streamError && !abortSignal.aborted && part.finishReason !== "error" && {
+              stats: getCompletionStats(part.totalUsage, startedAt, ttftMs),
+            }),
             ...(generatedFileIds.length && { fileIds: generatedFileIds }),
             ...(generatedFileDownloadFailed && { generatedFileDownloadFailed }),
             usage: {

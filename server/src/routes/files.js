@@ -48,7 +48,6 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
     return c.json({ error: "No file provided" }, HTTP_STATUS.BAD_REQUEST);
   }
 
-  // Validate file type and size
   const validation = validateFile({
     mimeType: file.type,
     size: file.size,
