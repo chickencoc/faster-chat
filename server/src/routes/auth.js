@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { DB_CONSTANTS } from "@faster-chat/shared";
 import { z } from "zod";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { dbUtils } from "../lib/db.js";
@@ -263,6 +264,11 @@ authRouter.get("/session", async (c) => {
     },
     session: {
       expiresAt: session.expires_at,
+      validForMs: Math.max(
+        0,
+        Math.min(session.expires_at, session.last_seen_at + DB_CONSTANTS.SESSION_IDLE_TIMEOUT_MS) -
+          Date.now()
+      ),
     },
   });
 });

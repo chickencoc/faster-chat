@@ -7,7 +7,9 @@ const Login = ({ inviteToken }) => {
   const { user, isLoading, checkSession } = useAuthState();
 
   useEffect(() => {
-    checkSession();
+    const controller = new AbortController();
+    void checkSession(controller.signal);
+    return () => controller.abort();
   }, [checkSession]);
 
   if (user) {

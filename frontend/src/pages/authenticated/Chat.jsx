@@ -33,7 +33,12 @@ const Chat = ({ chatId: routeChatId }) => {
   const hasAttemptedRedirect = useRef(false);
 
   // Auto-redirect to new chat if current chat is missing/deleted
-  if (isError && !hasAttemptedRedirect.current && !createChatMutation.isPending) {
+  if (
+    isError &&
+    error?.status === 404 &&
+    !hasAttemptedRedirect.current &&
+    !createChatMutation.isPending
+  ) {
     hasAttemptedRedirect.current = true;
     createChatMutation.mutate(
       {},

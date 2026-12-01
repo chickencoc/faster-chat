@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, act, waitFor, cleanup } from "@testing-library/preact";
+import { render, renderHook, act, waitFor, cleanup } from "@testing-library/preact";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -29,7 +29,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("@/lib/chatsClient", () => ({
   chatsClient: {
     getChat: vi.fn(async () => ({ id: "saved-chat" })),
-    getMessages: vi.fn(async () => []),
+    getMessages: vi.fn(async () => ({ messages: [], nextCursor: null })),
     createChat: vi.fn(),
     createMessage: vi.fn(),
     reviseMessage: vi.fn(),
@@ -93,8 +93,8 @@ describe("new chat drafts", () => {
     const original = { id: "first", role: "user", content: "Original", createdAt: 100 };
     const edited = { ...original, createdAt: 200, content: "Edited" };
     chatsClient.getChat.mockResolvedValueOnce(draft);
-    chatsClient.getMessages.mockResolvedValue([original]);
-    chatsClient.reviseMessage.mockResolvedValueOnce({ messages: [edited] });
+    chatsClient.getMessages.mockResolvedValue({ messages: [original], nextCursor: null });
+    chatsClient.reviseMessage.mockResolvedValueOnce({ messages: [edited], nextCursor: null });
     let history;
     await act(async () => {
       history = await hooks.persistence.reviseUserMessage(
@@ -162,7 +162,7 @@ describe("new chat drafts", () => {
       title: "Hello",
       firstMessage: message,
     });
-    chatsClient.getMessages.mockResolvedValue([message]);
+    chatsClient.getMessages.mockResolvedValue({ messages: [message], nextCursor: null });
 
     await act(async () => {
       await hooks.send.mutateAsync({ chatId: draft.id, message });
@@ -175,7 +175,7 @@ describe("new chat drafts", () => {
     expect(client.getQueryData(chatKeys.list(7))).toEqual([
       expect.objectContaining({ id: draft.id, title: "Hello" }),
     ]);
-    expect(client.getQueryData(chatKeys.messages(7, draft.id))).toHaveLength(1);
+    expect(client.getQueryData(chatKeys.messages(7, draft.id)).messages).toHaveLength(1);
   });
 
   test("a failed first message keeps the draft available without adding history", async () => {
@@ -192,6 +192,48 @@ describe("new chat drafts", () => {
     expect(useUiState.getState().draftChat.id).toBe(draft.id);
     expect(router.state.location.pathname).toBe("/chat/new");
     expect(client.getQueryData(chatKeys.list(7))).toEqual([]);
-    expect(client.getQueryData(chatKeys.messages(7, draft.id))).toEqual([]);
+    expect(client.getQueryData(chatKeys.messages(7, draft.id)).messages).toEqual([]);
   });
+});
+
+test("refreshes new replies without dropping earlier turns and forgets the window on room exit", async () => {
+  const message = (id) => ({ id, role: id.startsWith("q") ? "user" : "assistant", content: id });
+  let latest = { messages: ["q3", "a3", "q4", "a4"].map(message), nextCursor: "q3" };
+  const older = { messages: ["q1", "a1", "q2", "a2"].map(message), nextCursor: null };
+  chatsClient.getMessages.mockImplementation(async (_room, { before }) =>
+    before ? older : latest
+  );
+  const { result, unmount } = renderHook(() => useMessagesQuery("paged-room"), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  await waitFor(() => expect(result.current.before).toBe("q3"));
+  expect(result.current.data).toHaveLength(4);
+  await act(async () => result.current.loadOlderMessages("q3"));
+  await waitFor(() => expect(result.current.before).toBeNull());
+  latest = { messages: ["q4", "a4", "q5"].map(message), nextCursor: "q4" };
+  await act(async () => result.current.refetch());
+  await waitFor(() =>
+    expect(result.current.data.map((m) => m.id)).toEqual([
+      "q1",
+      "a1",
+      "q2",
+      "a2",
+      "q3",
+      "a3",
+      "q4",
+      "a4",
+      "q5",
+    ])
+  );
+  expect(chatsClient.getMessages.mock.calls.map(([, options]) => options.before)).toEqual([
+    undefined,
+    "q3",
+    undefined,
+  ]);
+  unmount();
+  await waitFor(() =>
+    expect(client.getQueryData(chatKeys.messages(7, "paged-room"))).toBeUndefined()
+  );
 });

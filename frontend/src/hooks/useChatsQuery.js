@@ -35,18 +35,59 @@ export function useChatQuery(chatId) {
   return isDraft ? { ...query, data: draft, isLoading: false, isError: false } : query;
 }
 
+const emptyPage = { messages: [], nextCursor: null };
+const selectMessagePage = (page) => ({ ...page, messages: page.messages.map(toCanonicalMessage) });
+
+export function mergeLatestMessagePage(cached, page) {
+  if (!page.nextCursor || !cached) return page;
+  const overlap = cached.messages.findIndex((m) => m.id === page.nextCursor);
+  if (overlap <= 0) return page;
+  return {
+    messages: [...cached.messages.slice(0, overlap), ...page.messages],
+    nextCursor: cached.nextCursor,
+  };
+}
+
 export function useMessagesQuery(chatId) {
+  const queryClient = useQueryClient();
   const userId = useAuthState((state) => state.user?.id ?? null);
   const draft = useUiState((state) => state.draftChat);
   const isDraft = draft?.id === chatId && draft?.userId === userId;
+  const key = chatKeys.messages(userId, chatId);
   const query = useQuery({
-    queryKey: chatKeys.messages(userId, chatId),
-    queryFn: () => chatsClient.getMessages(chatId),
-    select: (messages) => messages.map(toCanonicalMessage),
+    queryKey: key,
+    queryFn: async ({ signal }) => {
+      const page = await chatsClient.getMessages(chatId, { signal });
+      return mergeLatestMessagePage(queryClient.getQueryData(key), page);
+    },
+    select: selectMessagePage,
     enabled: userId !== null && !!chatId && !isDraft,
     staleTime: 0,
+    gcTime: 0,
   });
-  return isDraft ? { ...query, data: query.data ?? [], isLoading: false, isError: false } : query;
+  const older = useMutation({
+    gcTime: 0,
+    mutationFn: (before) => chatsClient.getMessages(chatId, { before }),
+    onMutate: () => queryClient.getQueryCache().find({ queryKey: key, exact: true }),
+    onSuccess: (page, before, roomQuery) => {
+      if (!roomQuery?.getObserversCount()) return;
+      queryClient.setQueryData(key, (current) =>
+        current?.nextCursor === before
+          ? { messages: [...page.messages, ...current.messages], nextCursor: page.nextCursor }
+          : current
+      );
+    },
+  });
+  const page = query.data ?? emptyPage;
+  return {
+    ...query,
+    data: page.messages,
+    isLoading: !isDraft && query.isLoading,
+    isError: !isDraft && query.isError,
+    before: page.nextCursor,
+    loadOlderMessages: older.mutateAsync,
+    isFetchingOlderMessages: older.isPending,
+  };
 }
 
 export function useCreateChatMutation() {
@@ -142,7 +183,6 @@ export function useCreateMessageMutation() {
       await queryClient.cancelQueries({ queryKey: chatKeys.list(userId) });
 
       // Snapshot previous state for rollback
-      const previousMessages = queryClient.getQueryData(chatKeys.messages(userId, chatId));
       const previousChats = queryClient.getQueryData(chatKeys.list(userId));
 
       // Create optimistic message with stable id/createdAt
@@ -160,12 +200,10 @@ export function useCreateMessageMutation() {
 
       if (message.role === "user") {
         // Insert optimistic message into cache
-        queryClient.setQueryData(chatKeys.messages(userId, chatId), (old) => {
-          if (!old) {
-            return [optimisticMessage];
-          }
-          return [...old, optimisticMessage];
-        });
+        queryClient.setQueryData(chatKeys.messages(userId, chatId), (old = emptyPage) => ({
+          ...old,
+          messages: [...old.messages, optimisticMessage],
+        }));
       }
 
       // Bump chat to top of list with updated timestamp
@@ -180,31 +218,31 @@ export function useCreateMessageMutation() {
         return sortChatsLikeServer(updated);
       });
 
-      return { previousMessages, previousChats, optimisticMessage };
+      return { previousChats, optimisticMessage };
     },
 
     onSuccess: (savedMessage, { chatId }, context) => {
       const canonical = toCanonicalMessage(savedMessage);
       // Replace optimistic message with saved one from server (by id)
-      queryClient.setQueryData(chatKeys.messages(userId, chatId), (old) => {
-        if (!old) {
-          return [canonical];
-        }
+      queryClient.setQueryData(chatKeys.messages(userId, chatId), (old = emptyPage) => {
         let found = false;
-        const mapped = old.map((msg) => {
+        const mapped = old.messages.map((msg) => {
           if (msg.id === canonical.id || msg.id === context?.optimisticMessage?.id) {
             found = true;
             return canonical;
           }
           return msg;
         });
-        return found ? mapped : [...mapped, canonical];
+        return { ...old, messages: found ? mapped : [...mapped, canonical] };
       });
     },
 
     onError: (_error, { chatId }, context) => {
       // Roll back to previous state
-      queryClient.setQueryData(chatKeys.messages(userId, chatId), context?.previousMessages ?? []);
+      queryClient.setQueryData(chatKeys.messages(userId, chatId), (old = emptyPage) => ({
+        ...old,
+        messages: old.messages.filter((msg) => msg.id !== context?.optimisticMessage?.id),
+      }));
       if (context?.previousChats) {
         queryClient.setQueryData(chatKeys.list(userId), context.previousChats);
       }

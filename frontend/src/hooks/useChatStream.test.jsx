@@ -10,7 +10,7 @@ vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
-test("sends only the revised history to the completion endpoint", async () => {
+test("requests an answer for the saved revision without resending the visible history", async () => {
   const message = (id, role, content, fileIds = []) => ({
     id,
     role,
@@ -45,10 +45,10 @@ test("sends only the revised history to the completion endpoint", async () => {
     const [url, options] = fetchStream.mock.calls[0];
     const body = JSON.parse(options.body);
     expect(url).toBe("/api/chats/room/completion");
+    expect(body.systemPromptId).toBe("default_v2");
     expect(body.replyTo).toEqual({ id: "target", createdAt: 123 });
     expect(body.replaceMessageId).toBeUndefined();
-    expect(body.messages.map((m) => m.content)).toEqual(["Prior message", "Edited text"]);
-    expect(body.messages.at(-1).fileIds).toEqual(["attachment"]);
+    expect(body.messages).toBeUndefined();
   } finally {
     vi.unstubAllGlobals();
   }

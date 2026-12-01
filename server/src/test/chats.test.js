@@ -6,7 +6,7 @@ import {
   seedMemberUser,
   makeRequest,
 } from "./helpers.js";
-import { dbUtils } from "../lib/db.js";
+import db, { dbUtils } from "../lib/db.js";
 import { createMultimodalContent } from "../lib/completion.js";
 import { unlink } from "fs/promises";
 import path from "path";
@@ -168,6 +168,52 @@ describe("chat routes", () => {
 
   describe("messages", () => {
     let chatId, messageId;
+
+    test("pages backward two user turns at a time across ties, pending replies and new arrivals", async () => {
+      const owner = dbUtils.getUserByUsername("admin").id;
+      const room = crypto.randomUUID();
+      dbUtils.createChat(room, owner);
+      const insert = (id, role) =>
+        db
+          .prepare(
+            "INSERT INTO messages (id, chat_id, user_id, created_at, role, content) VALUES (?, ?, ?, 100, ?, ?)"
+          )
+          .run(id, room, owner, role, id);
+      const getPage = async (before) => {
+        const path = `/api/chats/${room}/messages?view=turns${before ? `&before=${before}` : ""}`;
+        const res = await makeRequest(app, "GET", path, { cookie: adminCookie });
+        expect(res.status).toBe(200);
+        return res.json();
+      };
+      expect(await getPage()).toEqual({ messages: [], nextCursor: null });
+      for (const [id, role] of [
+        ["q1", "user"],
+        ["a1", "assistant"],
+        ["q2", "user"],
+        ["q3", "user"],
+        ["a3", "assistant"],
+        ["q4", "user"],
+        ["a4", "assistant"],
+        ["q5", "user"],
+      ])
+        insert(id, role);
+      const latest = await getPage();
+      expect(latest.messages.map((m) => m.id)).toEqual(["q4", "a4", "q5"]);
+      insert("a5", "assistant");
+      const older = await getPage(latest.nextCursor);
+      expect(older.messages.map((m) => m.id)).toEqual(["q2", "q3", "a3"]);
+      const oldest = await getPage(older.nextCursor);
+      expect(oldest.messages.map((m) => m.id)).toEqual(["q1", "a1"]);
+      expect(oldest.nextCursor).toBeNull();
+      expect(await getPage("unknown-id")).toEqual({ messages: [], nextCursor: null });
+      const otherUser = await makeRequest(
+        app,
+        "GET",
+        `/api/chats/${room}/messages?view=turns&before=q4`,
+        { cookie: memberCookie }
+      );
+      expect(otherUser.status).toBe(404);
+    });
 
     beforeAll(async () => {
       const res = await makeRequest(app, "POST", "/api/chats", {

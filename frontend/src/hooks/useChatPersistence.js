@@ -1,4 +1,9 @@
-import { useChatQuery, useMessagesQuery, useCreateMessageMutation } from "./useChatsQuery";
+import {
+  useChatQuery,
+  useMessagesQuery,
+  useCreateMessageMutation,
+  mergeLatestMessagePage,
+} from "./useChatsQuery";
 import { useQueryClient } from "@tanstack/react-query";
 import { chatsClient } from "@/lib/chatsClient";
 import { useAuthState } from "@/state/useAuthState";
@@ -10,7 +15,14 @@ export function useChatPersistence(chatId) {
   const queryClient = useQueryClient();
   const userId = useAuthState((state) => state.user?.id);
   const { data: chat, isLoading: isChatLoading, isError: isChatError } = useChatQuery(chatId);
-  const { data: messages, refetch: refreshMessages } = useMessagesQuery(chatId);
+  const {
+    data: messages,
+    before,
+    loadOlderMessages,
+    isFetchingOlderMessages,
+    isLoading: isLoadingMessages,
+    refetch: refreshMessages,
+  } = useMessagesQuery(chatId);
   const createMessageMutation = useCreateMessageMutation();
   const { finishDraft } = useChatNavigation();
 
@@ -33,9 +45,9 @@ export function useChatPersistence(chatId) {
       queryClient.setQueryData(key, history);
       await finishDraft(chatId);
       queryClient.invalidateQueries({ queryKey: chatKeys.list(userId) });
-      latest = history.at(-1);
+      latest = history.messages.at(-1);
       if (!latest) return null;
-      if (latest.id !== message.id || history.length !== 1) {
+      if (latest.id !== message.id || history.messages.length !== 1 || history.nextCursor) {
         throw new Error("The conversation has changed. Review it and try again.");
       }
       message = latest;
@@ -56,7 +68,7 @@ export function useChatPersistence(chatId) {
       }),
     });
     await queryClient.cancelQueries({ queryKey: key });
-    queryClient.setQueryData(key, response.messages);
+    queryClient.setQueryData(key, (old) => mergeLatestMessagePage(old, response));
     queryClient.invalidateQueries({ queryKey: chatKeys.list(userId) });
     return response.messages.map(toCanonicalMessage);
   }
@@ -81,7 +93,10 @@ export function useChatPersistence(chatId) {
   return {
     chat,
     messages: messages ?? [],
-    isChatLoading,
+    before,
+    loadOlderMessages,
+    isFetchingOlderMessages,
+    isChatLoading: isChatLoading || isLoadingMessages,
     isChatError,
     isSaving: createMessageMutation.isPending,
     saveUserMessage,

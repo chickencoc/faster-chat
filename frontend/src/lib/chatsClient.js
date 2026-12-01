@@ -59,9 +59,10 @@ export const chatsClient = {
     });
   },
 
-  async getMessages(chatId) {
-    const data = await chatsFetch(`/${chatId}/messages?latest=1`);
-    return data.messages;
+  async getMessages(chatId, { before, signal } = {}) {
+    const query = new URLSearchParams({ view: "turns" });
+    if (before) query.set("before", before);
+    return chatsFetch(`/${chatId}/messages?${query}`, { signal });
   },
 
   async stopCompletion(chatId, generationId) {
@@ -82,7 +83,7 @@ export const chatsClient = {
   },
 
   async reviseMessage(chatId, messageId, revision) {
-    return chatsFetch(`/${chatId}/messages/${messageId}`, {
+    return chatsFetch(`/${chatId}/messages/${messageId}?view=turns`, {
       method: "PATCH",
       body: JSON.stringify(revision),
     });

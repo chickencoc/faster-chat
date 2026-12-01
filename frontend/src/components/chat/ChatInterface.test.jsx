@@ -21,6 +21,8 @@ let lastUsedModels;
 let modelSelectorProps;
 let autoScroll;
 let messages;
+let before;
+const loadOlderMessages = vi.fn();
 const rememberModel = vi.fn();
 
 vi.mock("sonner", () => ({
@@ -55,6 +57,8 @@ vi.mock("@/hooks/useChat", () => ({
     chatOptions = options;
     return {
       messages,
+      before,
+      loadOlderMessages,
       input: "",
       inputFiles: [],
       appendFiles: vi.fn(),
@@ -121,14 +125,17 @@ vi.mock("@/components/ui/ErrorBanner", () => ({
 vi.mock("@/components/ui/ThemeToggle", () => ({
   ThemeToggle: () => null,
 }));
-vi.mock("@/components/ui/ToolbarGroup", () => ({
-  ToolbarGroup: ({ children }) => <div>{children}</div>,
-}));
 vi.mock("@/components/ui/UserMenu", () => ({
   UserMenu: () => null,
 }));
 vi.mock("@/components/chat/MessageList", () => ({
-  default: () => <div data-testid="message-list" />,
+  default: ({ messages }) => (
+    <div data-testid="message-list">
+      {messages.map((m) => (
+        <div key={m.id} data-message-id={m.id} />
+      ))}
+    </div>
+  ),
 }));
 vi.mock("@/components/chat/ModelSelector", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -166,6 +173,32 @@ describe("ChatInterface image generation", () => {
     mockGenerate.lastVars = null;
     autoScroll = false;
     messages = [];
+    before = null;
+  });
+
+  test("prepends one page on upward scrolling and keeps the previous first message in place", async () => {
+    autoScroll = true;
+    before = "question-5";
+    messages = [{ id: before, role: "user" }];
+    loadOlderMessages.mockResolvedValue({});
+    const { getByTestId, rerender } = render(<ChatInterface chatId="existing-chat" />);
+    const scroller = getByTestId("message-list").closest(".overflow-y-scroll");
+    Object.defineProperty(scroller, "scrollHeight", { value: 1000 });
+    Object.defineProperty(scroller, "clientHeight", { value: 400 });
+    const first = scroller.querySelector("[data-message-id]");
+    let position = 90;
+    first.getBoundingClientRect = () => ({ top: position - scroller.scrollTop });
+    expect(loadOlderMessages).not.toHaveBeenCalled();
+    scroller.scrollTop = 10;
+    fireEvent.scroll(scroller);
+    fireEvent.wheel(scroller, { deltaY: -80 });
+    expect(loadOlderMessages.mock.calls).toEqual([["question-5"]]);
+    before = "question-3";
+    messages = [{ id: before, role: "user" }, ...messages];
+    position += 500;
+    rerender(<ChatInterface chatId="existing-chat" />);
+    expect(scroller.scrollTop).toBe(510);
+    expect(first.getBoundingClientRect().top).toBe(80);
   });
 
   test("uses the enabled default model for requests when the stored model is unavailable", () => {

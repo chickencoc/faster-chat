@@ -103,7 +103,7 @@ const MessageItem = memo(({ message, isStreaming, onRegenerate, onResend, canRet
   }
 
   return (
-    <div className="mb-8 flex w-full justify-start">
+    <div data-message-id={message.id} className="mb-8 flex w-full justify-start">
       <div className="max-w-full min-w-0">
         <div
           className="text-theme-text relative min-w-0 overflow-hidden p-3 pt-0 leading-relaxed"

@@ -9,6 +9,8 @@ import { HTTP_STATUS } from "../lib/httpStatus.js";
 import {
   UI_CONSTANTS,
   MESSAGE_CONSTANTS,
+  DEFAULT_SYSTEM_PROMPT_ID,
+  FILE_GENERATION_INSTRUCTION_V2,
   getSystemPrompt,
   COMPLETION_CONSTANTS,
   WEB_SEARCH_CONSTANTS,
@@ -309,10 +311,18 @@ function messageDetails(msg) {
   };
 }
 
+function messageTurnPage(chatId, userId, before) {
+  const { messages, nextCursor } = dbUtils.getMessageTurnPage(chatId, userId, before);
+  return { messages: messages.map(messageDetails), nextCursor };
+}
+
 chatsRouter.get("/:chatId/messages", async (c) => {
   const user = c.get("user");
   const chatId = c.req.param("chatId");
 
+  if (c.req.query("view") === "turns") {
+    return c.json(messageTurnPage(chatId, user.id, c.req.query("before")));
+  }
   const limit = Math.min(parseInt(c.req.query("limit") || "200", 10), 500);
   const offset = parseInt(c.req.query("offset") || "0", 10);
   const latest = c.req.query("latest") === "1";
@@ -415,6 +425,7 @@ chatsRouter.patch("/:chatId/messages/:messageId", async (c) => {
       { error: "The conversation has changed. Review it and try again." },
       HTTP_STATUS.CONFLICT
     );
+  if (c.req.query("view") === "turns") return c.json(messageTurnPage(chatId, userId));
   return c.json({
     messages: dbUtils
       .getMessagesByChatAndUserPaginated(chatId, userId, 200, 0, true)
@@ -440,28 +451,31 @@ chatsRouter.delete("/:chatId/messages/:messageId", async (c) => {
 // =============================================================================
 
 // Request validation schema for completions
-const CompletionRequestSchema = z.object({
-  model: z.string(),
-  systemPromptId: z.string().default("default"),
-  messages: z.array(
-    z.object({
-      id: z.string(),
-      role: z.enum(["user", "assistant", "system"]),
-      content: z.string(),
-      fileIds: z.array(z.string()).optional(),
-    })
-  ),
-  webSearch: z.boolean().optional(),
-  reasoningEffort: z.enum(OPENAI_REASONING_EFFORTS).optional(),
-  imageGenerationModel: z.enum(OPENAI_IMAGE_MODELS).optional(),
-  memoryEnabled: z.boolean().optional().default(true),
-  generationId: z.string().uuid().optional(),
-  replaceMessageId: z.string().optional(),
-  replyTo: ReplyToSchema.optional(),
-});
-
-const FILE_GENERATION_INSTRUCTION =
-  "When the user asks you to create a file (such as HTML, CSV, or XLSX), create it with Code Interpreter and cite it using a sandbox download link. Summarize the result briefly. If the user explicitly asks to see the contents in chat, show them there.";
+const CompletionRequestSchema = z
+  .object({
+    model: z.string(),
+    systemPromptId: z.string().default(DEFAULT_SYSTEM_PROMPT_ID),
+    messages: z
+      .array(
+        z.object({
+          id: z.string(),
+          role: z.enum(["user", "assistant", "system"]),
+          content: z.string(),
+          fileIds: z.array(z.string()).optional(),
+        })
+      )
+      .optional(),
+    webSearch: z.boolean().optional(),
+    reasoningEffort: z.enum(OPENAI_REASONING_EFFORTS).optional(),
+    imageGenerationModel: z.enum(OPENAI_IMAGE_MODELS).optional(),
+    memoryEnabled: z.boolean().optional().default(true),
+    generationId: z.string().uuid().optional(),
+    replaceMessageId: z.string().optional(),
+    replyTo: ReplyToSchema.optional(),
+  })
+  .refine((body) => body.messages || body.replyTo || body.replaceMessageId, {
+    message: "A saved turn or message history is required",
+  });
 
 async function generateChatTitle(userMessage, modelId, chatId) {
   const modelRecord = dbUtils.getEnabledModelWithProvider(modelId);
@@ -550,9 +564,8 @@ chatsRouter.post(
       }
       const replacedMessageId = validated.replaceMessageId;
       if (validated.replyTo) {
-        const request = validated.messages.at(-1);
         if (
-          request?.id !== validated.replyTo.id ||
+          (validated.messages && validated.messages.at(-1)?.id !== validated.replyTo.id) ||
           !isCurrentUserTurn(chatId, user.id, validated.replyTo)
         ) {
           return c.json({ error: "The message to answer has changed" }, HTTP_STATUS.CONFLICT);
@@ -564,6 +577,19 @@ chatsRouter.post(
           return c.json({ error: "The response to regenerate has changed" }, HTTP_STATUS.CONFLICT);
         }
       }
+
+      const history =
+        validated.messages ??
+        dbUtils
+          .getMessagesByChatAndUserPaginated(
+            chatId,
+            user.id,
+            MESSAGE_CONSTANTS.MAX_HISTORY,
+            replacedMessageId ? 1 : 0,
+            true
+          )
+          .filter((msg) => msg.role !== "assistant" || msg.content.trim())
+          .map(messageDetails);
 
       generation = {
         id: validated.generationId ?? crypto.randomUUID(),
@@ -598,7 +624,7 @@ chatsRouter.post(
 
       const allFileIds = [
         ...new Set(
-          validated.messages.filter((m) => m.role === "user").flatMap((m) => m.fileIds || [])
+          history.filter((m) => m.role === "user").flatMap((m) => m.fileIds || [])
         ),
       ];
 
@@ -630,9 +656,9 @@ chatsRouter.post(
       const nativeOpenAI = supportsOpenAIReasoning(modelRecord.provider_name, modelId);
       const messages = applyCacheControl(
         await convertToModelMessages(
-          validated.messages,
+          history,
           nativeOpenAI
-            ? `${systemPrompt.content}\n\n${FILE_GENERATION_INSTRUCTION}`
+            ? `${systemPrompt.content}\n\n${FILE_GENERATION_INSTRUCTION_V2}`
             : systemPrompt.content,
           filesById
         ),
@@ -641,7 +667,7 @@ chatsRouter.post(
 
       const generatedFileIds = [];
       let generatedFileDownloadFailed = false;
-      const lastUserMsg = validated.messages.findLast((m) => m.role === "user");
+      const lastUserMsg = history.findLast((m) => m.role === "user");
       let toolConfig = {};
       let toolUsageTracker;
       if (nativeOpenAI) {

@@ -24,6 +24,9 @@ export function useChat({
   const {
     chat,
     messages: persistedMessages,
+    before,
+    loadOlderMessages,
+    isFetchingOlderMessages,
     isChatLoading,
     isChatError,
     isSaving,
@@ -151,6 +154,9 @@ export function useChat({
           ...unsaved.filter((item) => !stream.messages.some((msg) => msg.id === item.id)),
         ].sort((a, b) => a.createdAt - b.createdAt)
       : stream.messages,
+    before,
+    loadOlderMessages,
+    isFetchingOlderMessages,
     input,
     setInput,
     inputFiles,

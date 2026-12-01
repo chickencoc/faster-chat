@@ -17,7 +17,7 @@ export const ToolbarGroup = ({ children, className = "" }) => (
 export const ToolbarButton = ({ onClick, title, children, className = "" }) => (
   <button
     onClick={onClick}
-    className={`text-theme-text-muted hover:bg-theme-surface-strong/50 hover:text-theme-text flex h-8 w-8 items-center justify-center rounded-md transition-colors ${className}`}
+    className={`bg-theme-canvas text-theme-text-muted hover:bg-theme-surface-strong hover:text-theme-text flex h-8 w-8 items-center justify-center rounded-md transition-colors ${className}`}
     title={title}>
     {children}
   </button>

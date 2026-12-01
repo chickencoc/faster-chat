@@ -3,29 +3,12 @@ import { useChat as useAIChat } from "@ai-sdk/react";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import { deduplicateMessages, ensureTimestamp } from "@/lib/messageUtils";
 import { chatsClient } from "@/lib/chatsClient";
+import { sessionFetch } from "@/lib/api";
 import { useAuthState } from "@/state/useAuthState";
 import { useUiState } from "@/state/useUiState";
-import { MESSAGE_CONSTANTS } from "@faster-chat/shared";
+import { DEFAULT_SYSTEM_PROMPT_ID } from "@faster-chat/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { chatKeys } from "./queryKeys";
-
-function trimMessageHistory(messages) {
-  return messages.slice(-MESSAGE_CONSTANTS.MAX_HISTORY).filter((message) => {
-    if (message.role !== "assistant") return true;
-    if (!message.parts?.length) return false;
-    return message.parts.some((part) => part.type === "text" && part.text.trim().length > 0);
-  });
-}
-
-function formatMessagesForTransport(messages) {
-  const pruned = trimMessageHistory(messages);
-  return pruned.map((message) => ({
-    id: message.id ?? crypto.randomUUID(),
-    role: message.role,
-    content: (message.parts ?? []).map((part) => (part.type === "text" ? part.text : "")).join(""),
-    fileIds: message.fileIds || [],
-  }));
-}
 
 export function useChatStream({
   chatId,
@@ -52,9 +35,6 @@ export function useChatStream({
 
   const memoryEnabledRef = useRef(memoryEnabled);
   memoryEnabledRef.current = memoryEnabled;
-
-  const persistedMessagesRef = useRef(persistedMessages);
-  persistedMessagesRef.current = persistedMessages;
 
   const messageTimestampsRef = useRef(new Map());
   const regeneratingId = useRef(null);
@@ -85,13 +65,13 @@ export function useChatStream({
           if (init.method === "GET") {
             const signal = resumption.current?.controller.signal;
             try {
-              return await fetch(input, { ...init, signal });
+              return await sessionFetch(input, { ...init, signal });
             } catch (error) {
               if (signal?.aborted) return new Response(null, { status: 204 });
               throw error;
             }
           }
-          const response = await fetch(input, init);
+          const response = await sessionFetch(input, init);
           if (response.ok) {
             const job = localJob.current;
             if (job?.stopRequested) {
@@ -106,21 +86,7 @@ export function useChatStream({
           }
           return response;
         },
-        prepareSendMessagesRequest: ({ messages: outgoingMessages, trigger }) => {
-          const persistedForTransport = (persistedMessagesRef.current ?? []).map((msg) => ({
-            id: msg.id,
-            role: msg.role,
-            parts: [{ type: "text", text: msg.content ?? "" }],
-            fileIds: msg.fileIds || [],
-          }));
-
-          const persistedIds = new Set(persistedForTransport.map((m) => m.id));
-          const newMessages = (outgoingMessages ?? []).filter((m) => !persistedIds.has(m.id));
-          const normalized = formatMessagesForTransport(
-            trigger === "regenerate-message"
-              ? outgoingMessages
-              : [...persistedForTransport, ...newMessages]
-          );
+        prepareSendMessagesRequest: () => {
           useUiState.getState().rememberModel(userId, "text", modelRef.current);
 
           return {
@@ -131,8 +97,7 @@ export function useChatStream({
                 ? { replaceMessageId: regeneratingId.current }
                 : { replyTo: localJob.current?.replyTo }),
               ...openAIOptions.current,
-              systemPromptId: "default",
-              messages: normalized,
+              systemPromptId: DEFAULT_SYSTEM_PROMPT_ID,
               webSearch: webSearchRef.current,
               memoryEnabled: memoryEnabledRef.current,
             },

@@ -41,13 +41,15 @@ export const authClient = {
     });
   },
 
-  async getSession() {
+  async getSession(signal) {
     try {
       return await apiFetch("/api/auth/session", {
         method: "GET",
+        signal,
       });
-    } catch {
-      return { user: null };
+    } catch (error) {
+      if (error.status === 401) return { user: null };
+      throw error;
     }
   },
 };

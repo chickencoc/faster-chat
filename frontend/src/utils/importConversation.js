@@ -1,4 +1,5 @@
 import { IMPORT_CONSTANTS } from "@faster-chat/shared";
+import { sessionFetch } from "@/lib/api";
 
 /**
  * Validate import file format and structure via backend
@@ -34,7 +35,7 @@ export async function validateImportFile(file) {
 
   // Validate structure via backend
   try {
-    const response = await fetch(IMPORT_CONSTANTS.ENDPOINTS.VALIDATE, {
+    const response = await sessionFetch(IMPORT_CONSTANTS.ENDPOINTS.VALIDATE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -75,7 +76,7 @@ export async function validateImportFile(file) {
  * Import ChatGPT conversations via backend
  */
 export async function importChatGPTConversations(data) {
-  const response = await fetch(IMPORT_CONSTANTS.ENDPOINTS.CHATGPT, {
+  const response = await sessionFetch(IMPORT_CONSTANTS.ENDPOINTS.CHATGPT, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",

@@ -1,7 +1,6 @@
 import SidebarToolbar from "@/components/layout/SidebarToolbar";
 import ErrorBanner from "@/components/ui/ErrorBanner";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
-import { ToolbarGroup } from "@/components/ui/ToolbarGroup";
 import { UserMenu } from "@/components/ui/UserMenu";
 import { useChat } from "@/hooks/useChat";
 import { useChatVoice } from "@/hooks/useChatVoice";
@@ -125,11 +124,16 @@ const ChatInterface = ({ chatId, chat }) => {
   };
   const scrollContainerRef = useRef(null);
   const isFollowingBottom = useRef(true);
+  const prependAnchor = useRef(null);
+  const touchStartY = useRef(0);
   const composerRef = useRef(null);
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
 
   const {
     messages,
+    before,
+    loadOlderMessages,
+    isFetchingOlderMessages,
     input,
     inputFiles,
     appendFiles,
@@ -241,15 +245,43 @@ const ChatInterface = ({ chatId, chat }) => {
     return submitMessage({ content: text, fileIds, target: message });
   }
 
+  async function showOlderMessages() {
+    if (!before || prependAnchor.current || isFetchingOlderMessages) return;
+    const container = scrollContainerRef.current;
+    const first = container.querySelector("[data-message-id]");
+    if (!first) return;
+    const anchor = { before, first, top: first.getBoundingClientRect().top };
+    prependAnchor.current = anchor;
+    isFollowingBottom.current = false;
+    try {
+      await loadOlderMessages(before);
+    } catch (error) {
+      if (prependAnchor.current === anchor) prependAnchor.current = null;
+      if (container.isConnected) toast.error(error.message || "Could not load earlier messages");
+    }
+  }
+
   function handleMessageScroll({ currentTarget }) {
     const { scrollHeight, clientHeight, scrollTop } = currentTarget;
+    const anchor = prependAnchor.current;
+    if (anchor) anchor.top = anchor.first.getBoundingClientRect().top;
     isFollowingBottom.current = scrollHeight - clientHeight - scrollTop <= 2;
+    if (!isFollowingBottom.current && scrollTop <= 32) void showOlderMessages();
   }
 
   useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    if (anchor && anchor.before !== before) {
+      prependAnchor.current = null;
+      const container = scrollContainerRef.current;
+      if (container.contains(anchor.first)) {
+        container.scrollTop += anchor.first.getBoundingClientRect().top - anchor.top;
+      }
+      return;
+    }
     if (!scrollContainerRef.current || !autoScroll || !isFollowingBottom.current) return;
     scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-  }, [messages.length, messages.at(-1)?.parts, autoScroll]);
+  }, [messages.length, messages.at(-1)?.parts, autoScroll, before]);
 
   useLayoutEffect(() => {
     const composer = composerRef.current;
@@ -277,27 +309,49 @@ const ChatInterface = ({ chatId, chat }) => {
   return (
     <div className="bg-theme-canvas relative z-0 flex h-full flex-1 flex-col">
       <div className="relative flex-1">
-        <div className="bg-theme-canvas sticky top-0 z-10 flex items-center justify-between px-3 py-3 md:py-4">
-          <div className="flex items-center gap-3">
+        <div className="pointer-events-none sticky top-0 z-10 flex items-center justify-between bg-transparent px-3 py-3 md:py-4">
+          <div className="pointer-events-auto flex items-center gap-3">
             <SidebarToolbar onNewChat={handleNewChat} onSearch={() => {}} />
           </div>
 
-          <ToolbarGroup>
+          <div className="pointer-events-auto flex items-center gap-2 p-1">
             <VoiceStatusIndicator
               voiceControls={voice}
               onOpenSettings={() => setShowVoiceSettings(true)}
             />
             <ThemeToggle />
             <UserMenu />
-          </ToolbarGroup>
+          </div>
         </div>
 
         <div
           ref={scrollContainerRef}
           onScroll={handleMessageScroll}
+          onWheel={(event) => {
+            if (event.deltaY < 0 && event.currentTarget.scrollTop <= 32) void showOlderMessages();
+          }}
+          onTouchStart={(event) => {
+            touchStartY.current = event.touches[0].clientY;
+          }}
+          onTouchEnd={(event) => {
+            if (
+              event.changedTouches[0].clientY - touchStartY.current > 24 &&
+              event.currentTarget.scrollTop <= 32
+            )
+              void showOlderMessages();
+          }}
           style={{ scrollbarGutter: "stable both-edges" }}
           className={`absolute inset-0 overflow-y-scroll px-3 pt-12 ${hasQuote ? "pb-[260px]" : "pb-[180px]"}`}>
           <div className="mx-auto mt-6 max-w-4xl pt-3">
+            {before && (
+              <button
+                type="button"
+                onClick={showOlderMessages}
+                disabled={isFetchingOlderMessages}
+                className="text-theme-text-muted hover:text-theme-text mx-auto mb-4 block rounded-md px-3 py-1 text-xs">
+                {isFetchingOlderMessages ? "Loading earlier messages…" : "Load earlier messages"}
+              </button>
+            )}
             <MessageList
               chatId={chatId}
               messages={messages}

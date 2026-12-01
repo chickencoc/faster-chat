@@ -15,6 +15,15 @@ function estimateCost(tokens, price) {
   return price > 0 ? (tokens * price) / 1_000_000 : null;
 }
 
+function estimateModelCost(row) {
+  const input = estimateCost(row.input_tokens, row.input_price_per_1m);
+  const output = estimateCost(row.output_tokens, row.output_price_per_1m);
+  if (input == null || output == null || row.total_tokens > row.input_tokens + row.output_tokens) {
+    return null;
+  }
+  return input + output;
+}
+
 export function createUsageUtils({ db }) {
   const recordRequest = db.prepare(`
     INSERT INTO openai_model_usage (user_id, model_id, last_requested_at)
@@ -64,17 +73,16 @@ export function createUsageUtils({ db }) {
     FROM openai_daily_tool_usage WHERE day BETWEEN ? AND ? GROUP BY user_id, tool
   `);
   const getTrackingStart = db.prepare("SELECT applied_at FROM schema_migrations WHERE id = 17");
-  const getAccountModelTotals = db.prepare(`
-    SELECT model_id, total_tokens FROM openai_model_usage
-    WHERE user_id = ? AND is_legacy_image = 0 AND total_tokens > 0
-    ORDER BY total_tokens DESC, model_id
+  const getAccountToolCost = db.prepare(`
+    SELECT COALESCE(SUM(estimated_cost), 0) AS cost, MAX(has_unpriced_usage) AS incomplete
+    FROM openai_tool_usage WHERE user_id = ? AND tool IN ('image', 'webSearch')
   `);
   const getRecentAccountModelTotals = db.prepare(`
     SELECT model_id, SUM(total_tokens) AS total_tokens FROM openai_daily_model_usage
     WHERE user_id = ? AND day BETWEEN ? AND ? AND total_tokens > 0
     GROUP BY model_id ORDER BY total_tokens DESC, model_id
   `);
-  function prepareUsageQuery(source) {
+  function prepareUsageQuery(source, where = "") {
     return db.prepare(`
     WITH usage AS (${source}), prices AS (
       SELECT m.model_id, md.input_price_per_1m, md.output_price_per_1m
@@ -89,10 +97,16 @@ export function createUsageUtils({ db }) {
     FROM users u
     LEFT JOIN usage ON usage.user_id = u.id
     LEFT JOIN prices ON prices.model_id = usage.model_id
+    ${where}
     ORDER BY u.created_at DESC, u.id DESC, usage.total_tokens DESC, usage.model_id
   `);
   }
-  const getUsage = prepareUsageQuery("SELECT * FROM openai_model_usage");
+  const allTimeSource = "SELECT * FROM openai_model_usage";
+  const getUsage = prepareUsageQuery(allTimeSource);
+  const getAccountModelTotals = prepareUsageQuery(
+    allTimeSource,
+    "WHERE u.id = ? AND usage.is_legacy_image = 0 AND usage.total_tokens > 0"
+  );
   const getDailyUsage = prepareUsageQuery(`
     SELECT user_id, model_id, MAX(last_requested_at) AS last_requested_at,
       SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
@@ -112,7 +126,18 @@ export function createUsageUtils({ db }) {
           mostUsedModel: rows[0]?.model_id ?? null,
         };
       }
-      return { allTime: summarize(allTime), lastWeek: summarize(recent) };
+      const toolCost = getAccountToolCost.get(userId);
+      const modelCosts = allTime.map(estimateModelCost);
+      const knownCost = modelCosts.reduce((sum, cost) => sum + (cost ?? 0), toolCost.cost);
+      const hasUnpricedUsage = !!toolCost.incomplete || modelCosts.includes(null);
+      return {
+        allTime: {
+          ...summarize(allTime),
+          estimatedCost: hasUnpricedUsage && knownCost === 0 ? null : knownCost,
+          hasUnpricedUsage,
+        },
+        lastWeek: summarize(recent),
+      };
     },
 
     recordOpenAIChatRequest: db.transaction((userId, modelId, requestedAt) => {
@@ -166,19 +191,13 @@ export function createUsageUtils({ db }) {
         if (row.last_requested_at > user.lastChatAt) user.lastChatAt = row.last_requested_at;
         if (!row.total_tokens || row.is_legacy_image) continue;
 
-        const inputCost = estimateCost(row.input_tokens, row.input_price_per_1m);
-        const outputCost = estimateCost(row.output_tokens, row.output_price_per_1m);
-        const priced =
-          inputCost !== null &&
-          outputCost !== null &&
-          row.total_tokens <= row.input_tokens + row.output_tokens;
         user.totalTokens += row.total_tokens;
         user.models.push({
           model: row.model_id,
           inputTokens: row.input_tokens,
           outputTokens: row.output_tokens,
           totalTokens: row.total_tokens,
-          estimatedCost: priced ? inputCost + outputCost : null,
+          estimatedCost: estimateModelCost(row),
         });
       }
       for (const row of toolRows) {

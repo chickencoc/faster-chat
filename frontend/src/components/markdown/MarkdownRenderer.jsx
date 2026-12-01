@@ -183,7 +183,7 @@ const CodeBlock = ({ inline, className, children, node }) => {
 const MARKDOWN_COMPONENTS = {
   code: CodeBlock,
   p: ({ children }) => <div className="markdown-block">{children}</div>,
-  pre: ({ children }) => <div className="markdown-block">{children}</div>,
+  pre: ({ children }) => <div className="markdown-block markdown-code-block">{children}</div>,
   table: ({ children }) => (
     <div className="my-4 max-w-full overflow-x-auto [&_a]:inline [&_a_svg]:ms-1 [&_a_svg]:inline-block [&_a_svg]:align-baseline">
       <table className="w-full border-collapse text-start">{children}</table>

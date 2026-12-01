@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll, beforeEach, mock } from "bun:test";
+import { getSystemPrompt, MESSAGE_CONSTANTS } from "@faster-chat/shared";
 import { readFile } from "fs/promises";
 import path from "path";
 
@@ -51,6 +52,12 @@ const PNG_BYTES = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=",
   "base64"
 );
+
+test("missing and unknown system prompt IDs select v2 while the original ID still selects v1", () => {
+  expect(getSystemPrompt().id).toBe("default_v2");
+  expect(getSystemPrompt("unknown").id).toBe("default_v2");
+  expect(getSystemPrompt("default").id).toBe("default");
+});
 
 async function createFileFixture(ctx, { name, content, mimeType, userMessage }) {
   const { app, chatId, cookie, userId } = ctx;
@@ -158,7 +165,6 @@ describe("chat completion - file history preservation", () => {
     const res = await makeRequest(app, "POST", `/api/chats/${chatId}/completion`, {
       body: {
         model: "stub-model",
-        systemPromptId: "default",
         messages: [
           {
             id: msg1Id,
@@ -181,6 +187,7 @@ describe("chat completion - file history preservation", () => {
     expect(streamTextCalls.length).toBe(1);
 
     const sent = streamTextCalls[0].messages;
+    expect(sent[0]).toEqual({ role: "system", content: getSystemPrompt("default_v2").content });
     // Find the historic message 1 ("analyze this") in the messages passed to streamText.
     const historicUserMsg = sent.find(
       (m) =>
@@ -195,6 +202,47 @@ describe("chat completion - file history preservation", () => {
       (p) => p.type === "image" || p.type === "file"
     );
     expect(fileParts.length).toBeGreaterThan(0);
+  });
+
+  test("saved replies and regeneration use the last 64 messages even when only two turns are displayed", async () => {
+    const room = crypto.randomUUID();
+    dbUtils.createChat(room, adminUserId);
+    for (let i = 0; i < 66; i++) {
+      dbUtils.createMessage(
+        `${room}-${i}`,
+        room,
+        adminUserId,
+        i % 2 ? "assistant" : "user",
+        `turn ${i}`,
+        null,
+        i === 4 ? [fileId] : []
+      );
+    }
+    const ask = dbUtils.createMessage(`${room}-66`, room, adminUserId, "user", "final question");
+    const run = async (anchor) => {
+      const res = await makeRequest(app, "POST", `/api/chats/${room}/completion`, {
+        cookie: adminCookie,
+        body: { model: "stub-model", ...anchor },
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      return streamTextCalls.at(-1).messages.filter((m) => m.role !== "system");
+    };
+    const sent = await run({ replyTo: { id: ask.id, createdAt: ask.created_at } });
+    expect(sent).toHaveLength(MESSAGE_CONSTANTS.MAX_HISTORY);
+    expect(sent[0]).toEqual({ role: "assistant", content: "turn 3" });
+    expect(sent[1].content.some((part) => part.type === "image" || part.type === "file")).toBe(
+      true
+    );
+    expect(JSON.stringify(sent.at(-1).content)).toContain("final question");
+    const old = dbUtils.createMessage(
+      crypto.randomUUID(),
+      room,
+      adminUserId,
+      "assistant",
+      "superseded answer"
+    );
+    expect(await run({ replaceMessageId: old.id })).toEqual(sent);
   });
 });
 

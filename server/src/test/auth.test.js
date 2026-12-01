@@ -115,6 +115,8 @@ describe("auth routes", () => {
       const data = await res.json();
       expect(data.user.username).toBe("admin");
       expect(data.user.role).toBe("admin");
+      expect(data.session.validForMs).toBeGreaterThan(0);
+      expect(data.session.validForMs).toBeLessThanOrEqual(60 * 60 * 1000);
     });
 
     test("no cookie returns 401", async () => {

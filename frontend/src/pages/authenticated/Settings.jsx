@@ -13,6 +13,14 @@ import { LayoutGrid, Keyboard } from "lucide-preact";
 
 const MemorySection = lazy(() => import("@/components/settings/MemorySection"));
 const tokenFormat = new Intl.NumberFormat("en-US");
+const dollarFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+function formatEstimatedCost({ estimatedCost, hasUnpricedUsage }) {
+  if (estimatedCost == null) return "unavailable";
+  const amount =
+    estimatedCost > 0 && estimatedCost < 0.01 ? "<$0.01" : dollarFormat.format(estimatedCost);
+  return hasUnpricedUsage ? `${amount} (partial)` : amount;
+}
 
 const KeyboardShortcut = ({ keys, label }) => (
   <div className="flex items-center justify-between py-2">
@@ -100,7 +108,16 @@ const Settings = () => {
               </div>
             </div>
             <div className="border-theme-surface-strong mt-5 border-t pt-4">
-              <h3 className="text-theme-text-muted mb-2 text-sm font-medium">Usage</h3>
+              <div className="text-theme-text-muted mb-2 flex flex-wrap items-baseline gap-x-2">
+                <h3 className="text-sm font-medium">Usage</h3>
+                {usage && (
+                  <span
+                    className="text-xs tabular-nums"
+                    title="Estimated OpenAI token, image generation, and web search costs in USD">
+                    All-time estimate {formatEstimatedCost(usage.allTime)}
+                  </span>
+                )}
+              </div>
               {usage ? (
                 <dl className="border-theme-surface-strong grid grid-cols-2 overflow-hidden rounded-xl border text-center sm:grid-cols-4">
                   {usageItems.map(([label, period, value]) => (

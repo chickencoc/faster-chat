@@ -63,7 +63,7 @@ export default function UserMessage({ message, onResend, canRetry }) {
   }
 
   return (
-    <div className="mb-8 flex w-full flex-col items-end">
+    <div data-message-id={message.id} className="mb-8 flex w-full flex-col items-end">
       {Number.isFinite(sentAt?.getTime()) && (
         <time
           dateTime={sentAt.toISOString()}
@@ -116,7 +116,7 @@ export default function UserMessage({ message, onResend, canRetry }) {
           ) : (
             <div
               data-chat-message-text
-              className="max-h-[60vh] overflow-y-auto font-medium wrap-anywhere">
+              className="user-message-text max-h-[60vh] overflow-y-auto font-medium wrap-anywhere">
               <MarkdownContent content={content} />
             </div>
           )}

@@ -1,6 +1,7 @@
 import MainLayout from "@/components/layout/MainLayout";
 import Sidebar from "@/components/layout/Sidebar";
 import { useAuthState } from "@/state/useAuthState";
+import { SESSION_UNAUTHORIZED } from "@/lib/api";
 import { IndexRouteGuard } from "@/components/layout/IndexRouteGuard";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import {
@@ -9,6 +10,7 @@ import {
   createRouter,
   Navigate,
   Outlet,
+  useLocation,
 } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect } from "preact/compat";
 
@@ -33,13 +35,44 @@ const LoadingSpinner = () => {
 // Protected Layout Component - handles auth checks and sidebar layout
 const ProtectedLayout = () => {
   const { user, isLoading, checkSession } = useAuthState();
+  const pathname = useLocation({ select: (location) => location.pathname });
 
   // Global keyboard shortcuts (Ctrl+B, Ctrl+Shift+O, Ctrl+K)
   useKeyboardShortcuts();
 
   useEffect(() => {
-    checkSession();
-  }, [checkSession]);
+    const controller = new AbortController();
+    let timer;
+    let checking = false;
+    let unauthorizedDuringCheck = false;
+    async function check() {
+      if (checking) return;
+      checking = true;
+      clearTimeout(timer);
+      const session = await checkSession(controller.signal);
+      checking = false;
+      if (!controller.signal.aborted && useAuthState.getState().user) {
+        timer = setTimeout(check, unauthorizedDuringCheck ? 0 : session?.validForMs ?? 30_000);
+        unauthorizedDuringCheck = false;
+      }
+    }
+    function onUnauthorized() {
+      if (checking) unauthorizedDuringCheck = true;
+      else void check();
+    }
+    function onVisible() {
+      if (document.visibilityState === "visible") void check();
+    }
+    void check();
+    window.addEventListener(SESSION_UNAUTHORIZED, onUnauthorized);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      window.removeEventListener(SESSION_UNAUTHORIZED, onUnauthorized);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [checkSession, pathname]);
 
   if (isLoading) {
     return <LoadingSpinner />;

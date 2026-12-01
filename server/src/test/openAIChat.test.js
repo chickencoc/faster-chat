@@ -1,4 +1,5 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
+import { FILE_GENERATION_INSTRUCTION_V2, getSystemPrompt } from "@faster-chat/shared";
 import {
   createTestApp,
   resetDatabase,
@@ -52,9 +53,15 @@ test("counts every in-progress web search item, including repeated IDs", () => {
   ]);
 });
 
-test.each(["0", "1"])(
-  "OpenAI Responses tools and request tracing with OPENAI_DEBUG=%s",
-  async (debug) => {
+test.each([
+  ["gpt-6.1-terra", "0"],
+  ["gpt-6.1-terra", "1"],
+  ["gpt-6.1-sol", "0"],
+  ["gpt-6-luna", "0"],
+  ["gpt-6.2-sol", "1"],
+])(
+  "OpenAI Responses tools and request tracing for %s with OPENAI_DEBUG=%s",
+  async (model, debug) => {
     resetDatabase();
     const app = createTestApp();
     const { user, cookie } = await seedAdminUser(app);
@@ -68,7 +75,7 @@ test.each(["0", "1"])(
       iv,
       authTag
     );
-    dbUtils.createModel(provider, "gpt-6.1-terra", "GPT-6.1 Terra", true, "text");
+    dbUtils.createModel(provider, model, model, true, "text");
     dbUtils.createModel(provider, "gpt-image-2.6-flare", "Flare", true, "image");
     dbUtils.createChat("native-tools-chat", user.id);
 
@@ -154,7 +161,7 @@ test.each(["0", "1"])(
       const response = await makeRequest(app, "POST", "/api/chats/native-tools-chat/completion", {
         cookie,
         body: {
-          model: "gpt-6.1-terra",
+          model,
           reasoningEffort: "xhigh",
           messages: [{ id: "first", role: "user", content: prompt }],
         },
@@ -193,12 +200,17 @@ test.each(["0", "1"])(
         expect(logs).toEqual([]);
       }
       expect(requests).toHaveLength(1);
+      expect(requests[0].model).toBe(model);
+      expect(requests[0].input[0]).toMatchObject({
+        role: "developer",
+        content: `${getSystemPrompt("default_v2").content}\n\n${FILE_GENERATION_INSTRUCTION_V2}`,
+      });
       expect(requests[0].reasoning.effort).toBe("xhigh");
       const chatResponse = await makeRequest(app, "GET", "/api/chats/native-tools-chat", {
         cookie,
       });
       expect(await chatResponse.json()).toMatchObject({
-        lastModel: "gpt-6.1-terra",
+        lastModel: model,
         reasoningEffort: "xhigh",
       });
       expect(requests[0].reasoning.summary).toBe("auto");
@@ -543,7 +555,9 @@ test("generated files are copied once, saved with the reply, and downloadable wi
 
     expect(target).toBe("https://api.openai.com/v1/responses");
     const request = JSON.parse(init.body);
-    expect(JSON.stringify(request.input)).toContain("create it with Code Interpreter");
+    expect(request.input[0].content).toContain(
+      "Provide a clickable download link to each requested file."
+    );
     const message = { type: "message", id: "msg_1" };
     const citation = (file_id, filename) => ({
       type: "response.output_text.annotation.added",

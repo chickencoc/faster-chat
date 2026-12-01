@@ -22,9 +22,9 @@ export const UserMenu = () => {
   return (
     <Menu as="div" className="relative">
       <MenuButton
-        className="text-theme-text-muted hover:bg-theme-surface-strong/50 hover:text-theme-text flex h-8 w-8 items-center justify-center rounded-md transition-colors"
+        className="chat-header-action"
         aria-label="User Menu">
-        <User size={18} />
+        <User size={19} />
       </MenuButton>
 
       <MenuItems className="bg-theme-surface border-theme-surface-strong animate-in fade-in zoom-in-95 absolute top-full right-0 z-50 mt-2 w-48 overflow-hidden rounded-xl border shadow-lg duration-100">

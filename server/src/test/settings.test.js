@@ -38,9 +38,45 @@ describe("settings routes", () => {
     const res = await makeRequest(app, "GET", "/api/settings/usage", { cookie: memberCookie });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      allTime: { totalTokens: 150, mostUsedModel: "older-model" },
+      allTime: {
+        totalTokens: 150,
+        mostUsedModel: "older-model",
+        estimatedCost: null,
+        hasUnpricedUsage: true,
+      },
       lastWeek: { totalTokens: 50, mostUsedModel: "recent-model" },
     });
+  });
+
+  test("estimates the signed-in account's lifetime model and tool costs, including partial totals", async () => {
+    const account = dbUtils.createUser("usage-cost-test", "unused");
+    const cookie = `session=${dbUtils.createSession(account).sessionId}`;
+    const read = async () => {
+      const res = await makeRequest(app, "GET", "/api/settings/usage", { cookie });
+      expect(res.status).toBe(200);
+      return (await res.json()).allTime;
+    };
+    const older = Date.now() - 14 * 86400000;
+    const provider = dbUtils.createProvider("openai", "OpenAI", "official", null, null, null, null);
+    const model = "priced-model";
+    dbUtils.setModelMetadata(dbUtils.createModel(provider, model, "Priced"), {
+      inputPrice: 2,
+      outputPrice: 8,
+    });
+    dbUtils.recordOpenAIChatRequest(adminId, model, older);
+    dbUtils.addOpenAIUsage(adminId, model, { inputTokens: 1000000 }, older);
+    dbUtils.addOpenAIToolUsage(adminId, older, "webSearch", 100, 1);
+    expect(await read()).toMatchObject({ estimatedCost: 0, hasUnpricedUsage: false });
+
+    dbUtils.addOpenAIToolUsage(account, older, "image", 1, 0.23);
+    dbUtils.addOpenAIToolUsage(account, older, "webSearch", 2, 0.02);
+    expect(await read()).toMatchObject({ estimatedCost: 0.25, hasUnpricedUsage: false });
+    dbUtils.recordOpenAIChatRequest(account, model, older);
+    dbUtils.addOpenAIUsage(account, model, { inputTokens: 500000, outputTokens: 125000 }, older);
+    expect(await read()).toMatchObject({ estimatedCost: 2.25, hasUnpricedUsage: false });
+
+    dbUtils.addOpenAIToolUsage(account, older, "image", 1, null);
+    expect(await read()).toMatchObject({ estimatedCost: 2.25, hasUnpricedUsage: true });
   });
 
   describe("GET /api/settings", () => {

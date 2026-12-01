@@ -30,9 +30,9 @@ export const ThemeToggle = () => {
   return (
     <button
       onClick={handleToggle}
-      className="text-theme-text-muted hover:bg-theme-surface-strong/50 hover:text-theme-text flex h-8 w-8 items-center justify-center rounded-md transition-colors"
+      className="chat-header-action"
       aria-label={`Switch to ${mode === "light" ? "dark" : "light"} mode`}>
-      {mode === "light" ? <Moon size={18} /> : <Sun size={18} />}
+      {mode === "light" ? <Moon size={19} /> : <Sun size={19} />}
     </button>
   );
 };

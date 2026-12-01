@@ -3,7 +3,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { Download, ScanText, X } from "lucide-preact";
 
 const actionClass =
-  "bg-theme-canvas/90 text-theme-text hover:bg-theme-surface-strong flex size-10 items-center justify-center rounded-full shadow-sm transition-colors";
+  "bg-theme-canvas/90 text-theme-text hover:bg-theme-surface-strong flex size-10 items-center justify-center rounded-md shadow-sm transition-colors";
 
 export default function ImagePreview({ url, filename, alt, onPrompt, onClose }) {
   const dialogRef = useRef(null);

@@ -72,7 +72,7 @@
     background-color: transparent !important;
   }
   /* Dark mode: switch to --shiki-dark variables */
-  .dark .shiki-wrapper .shiki span {
+  .dark .shiki-wrapper:not(.user-message-text *) .shiki span {
     color: var(--shiki-dark) !important;
   }
   /* Code block container styling */

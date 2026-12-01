@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { authClient } from "../lib/authClient.js";
 import { queryClient } from "../App.jsx";
 
-export const useAuthState = create((set) => ({
+export const useAuthState = create((set, get) => ({
   user: null,
   isLoading: true,
   error: null,
@@ -11,15 +11,17 @@ export const useAuthState = create((set) => ({
   setError: (error) => set({ error }),
   clearError: () => set({ error: null }),
 
-  checkSession: async () => {
-    set({ isLoading: true, error: null });
+  checkSession: async (signal) => {
+    if (!get().user) set({ isLoading: true, error: null });
     try {
-      const data = await authClient.getSession();
-      set({ user: data.user, isLoading: false });
-      return data.user;
+      const data = await authClient.getSession(signal);
+      if (signal?.aborted) return;
+      const previous = get().user;
+      if (previous && previous.id !== data.user?.id) queryClient.clear();
+      set({ user: data.user, isLoading: false, error: null });
+      return data.session;
     } catch (error) {
-      set({ user: null, isLoading: false, error: error.message });
-      return null;
+      if (!signal?.aborted) set({ isLoading: false, error: error.message });
     }
   },
 

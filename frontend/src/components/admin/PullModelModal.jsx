@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "preact/hooks";
 import { Download, CheckCircle, AlertCircle, Loader } from "lucide-preact";
 import Modal from "@/components/ui/Modal";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, sessionFetch } from "@/lib/api";
 
 const PullModelModal = ({ isOpen, onClose, provider, onSuccess }) => {
   const [modelName, setModelName] = useState("");
@@ -51,7 +51,7 @@ const PullModelModal = ({ isOpen, onClose, provider, onSuccess }) => {
     setError(null);
 
     try {
-      const response = await fetch(`${API_BASE}/api/admin/models/ollama/pull`, {
+      const response = await sessionFetch(`${API_BASE}/api/admin/models/ollama/pull`, {
         method: "POST",
         credentials: "include",
         headers: {

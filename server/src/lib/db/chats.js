@@ -327,6 +327,31 @@ export function createChatUtils({ db }) {
       return stmt.all(userId, limit, offset);
     },
 
+    getMessageTurnPage(chatId, userId, beforeId) {
+      const before = beforeId
+        ? `AND (created_at, rowid) < (
+             SELECT created_at, rowid FROM messages WHERE id = ?3 AND chat_id = ?1 AND user_id = ?2
+           )`
+        : "";
+      const statement = db.query(`
+        SELECT * FROM messages WHERE chat_id = ?1 AND user_id = ?2 ${before}
+        ORDER BY created_at DESC, rowid DESC
+      `);
+      const params = beforeId ? [chatId, userId, beforeId] : [chatId, userId];
+      const messages = [];
+      let turns = 0;
+      let nextCursor = null;
+      for (const message of statement.iterate(...params)) {
+        if (turns === 2) {
+          nextCursor = messages.at(-1).id;
+          break;
+        }
+        messages.push(parseMessageMetadata(message));
+        if (message.role === "user") turns++;
+      }
+      return { messages: attachFileIds(messages.reverse()), nextCursor };
+    },
+
     getMessagesByChatAndUserPaginated(chatId, userId, limit = 100, offset = 0, latest = false) {
       const direction = latest ? "DESC" : "ASC";
       const stmt = db.prepare(`

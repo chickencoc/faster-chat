@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, afterEach } from "vitest";
-import { apiFetch } from "./api";
+import { apiFetch, SESSION_UNAUTHORIZED, sessionFetch } from "./api";
 
 function mockFetch(response) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
@@ -10,6 +10,19 @@ afterEach(() => {
 });
 
 describe("apiFetch", () => {
+  test("notifies the session guard on unauthorized JSON and streaming requests without looping on the session check", async () => {
+    const notify = vi.fn();
+    window.addEventListener(SESSION_UNAUTHORIZED, notify);
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+      await expect(apiFetch("/api/settings/usage")).rejects.toMatchObject({ status: 401 });
+      expect((await sessionFetch("/api/chats/example/stream")).status).toBe(401);
+      await expect(apiFetch("/api/auth/session")).rejects.toMatchObject({ status: 401 });
+      expect(notify).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener(SESSION_UNAUTHORIZED, notify);
+    }
+  });
   test("returns parsed JSON on success", async () => {
     mockFetch(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     expect(await apiFetch("/api/version")).toEqual({ ok: true });
