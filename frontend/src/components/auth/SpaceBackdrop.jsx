@@ -81,7 +81,10 @@ function drawSky(background, foreground, sprites) {
       background.drawImage(sprite, x - size / 2, y - size / 2, size, size);
     }
   }
-  drawBeacon(background, sprites[1], width / 2, peak, scale);
+  // Blend the rays together before dimming so their overlap doesn't stay pure white.
+  drawBeacon(foreground, sprites[1], width / 2, peak, scale);
+  background.globalAlpha = 0.5;
+  background.drawImage(foreground.canvas, 0, 0, width, height);
 
   return (time) => {
     foreground.clearRect(0, 0, width, height);
