@@ -16,6 +16,7 @@ import { imagesRouter } from "./routes/images.js";
 import { importRouter } from "./routes/import.js";
 import { foldersRouter } from "./routes/folders.js";
 import { memoryRouter } from "./routes/memory.js";
+import { hostedSitesRouter, sitesRouter } from "./routes/sites.js";
 
 const REQUEST_BODY_LIMIT_BYTES = 50 * 1024 * 1024;
 
@@ -71,6 +72,8 @@ export function createApp({ enableLogger = false } = {}) {
   app.route("/api/import", importRouter);
   app.route("/api/folders", foldersRouter);
   app.route("/api/memory", memoryRouter);
+  app.route("/api/sites", sitesRouter);
+  app.route("/_/sites", hostedSitesRouter);
 
   return app;
 }

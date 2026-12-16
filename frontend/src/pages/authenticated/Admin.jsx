@@ -2,7 +2,7 @@ import { useAuthState } from "@/state/useAuthState";
 import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense } from "preact/compat";
-import { LayoutGrid } from "lucide-preact";
+import { ArrowLeft } from "lucide-preact";
 
 // Lazy load admin tab components for better code splitting
 const UsersTab = lazy(() => import("@/components/admin/UsersTab"));
@@ -54,8 +54,8 @@ const Admin = () => {
             type="button"
             onClick={returnToChat}
             disabled={isReturning}
-            className="text-theme-text hover:text-theme-text border-theme-surface hover:border-theme-surface-strong hover:bg-theme-surface flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-60">
-            <LayoutGrid size={16} />
+            className="text-theme-text hover:text-theme-text border-theme-surface hover:border-theme-surface-strong hover:bg-theme-surface hidden items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-60 md:flex">
+            <ArrowLeft size={16} />
             <span>Return to chat</span>
           </button>
           <nav className="flex gap-4 overflow-x-auto md:gap-8">

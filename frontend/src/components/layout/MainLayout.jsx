@@ -1,22 +1,23 @@
 import { useUiState } from "@/state/useUiState";
-import { useRouterState } from "@tanstack/react-router";
+import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { isUserMenuPath } from "@/components/ui/UserMenu";
+import Sidebar from "./Sidebar";
+import UserSidebar from "./UserSidebar";
 import UpdateBanner from "./UpdateBanner";
 
-const MainLayout = ({ sidebar, children }) => {
+const MainLayout = ({ pathname, children }) => {
   const sidebarCollapsed = useUiState((state) => state.sidebarCollapsed);
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const forceExpanded = pathname === "/admin" || pathname === "/settings";
-  const effectiveCollapsed = forceExpanded ? false : sidebarCollapsed;
+  const showUserMenu = isUserMenuPath(pathname);
+  useKeyboardShortcuts({ chatSidebar: !showUserMenu });
 
   return (
-    <div className="bg-theme-background flex h-screen w-full">
-      {/* Sidebar */}
-      {sidebar}
+    <div className="bg-theme-background flex h-dvh w-full flex-col md:flex-row">
+      {showUserMenu ? <UserSidebar pathname={pathname} /> : <Sidebar />}
 
       {/* Main Content - shifts left when sidebar collapses */}
       <main
-        className={`bg-theme-background ease-snappy relative z-0 flex h-full flex-1 flex-col transition-[margin] duration-300 ${
-          effectiveCollapsed ? "ml-0" : "md:ml-72"
+        className={`bg-theme-background ease-snappy relative z-0 flex min-h-0 min-w-0 flex-1 flex-col md:transition-[margin] md:duration-300 ${
+          !showUserMenu && sidebarCollapsed ? "ml-0" : "md:ml-72"
         }`}>
         <UpdateBanner />
         {children}

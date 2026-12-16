@@ -1,9 +1,7 @@
 import MainLayout from "@/components/layout/MainLayout";
-import Sidebar from "@/components/layout/Sidebar";
 import { useAuthState } from "@/state/useAuthState";
 import { SESSION_UNAUTHORIZED } from "@/lib/api";
 import { IndexRouteGuard } from "@/components/layout/IndexRouteGuard";
-import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import {
   createRootRoute,
   createRoute,
@@ -22,6 +20,7 @@ const Settings = lazy(() => import("@/pages/authenticated/Settings"));
 const Import = lazy(() => import("@/pages/authenticated/Import"));
 const Folder = lazy(() => import("@/pages/authenticated/Folder"));
 const Gallery = lazy(() => import("@/pages/authenticated/Gallery"));
+const Sites = lazy(() => import("@/pages/authenticated/Sites"));
 
 // Loading component
 const LoadingSpinner = () => {
@@ -36,9 +35,6 @@ const LoadingSpinner = () => {
 const ProtectedLayout = () => {
   const { user, isLoading, checkSession } = useAuthState();
   const pathname = useLocation({ select: (location) => location.pathname });
-
-  // Global keyboard shortcuts (Ctrl+B, Ctrl+Shift+O, Ctrl+K)
-  useKeyboardShortcuts();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -83,7 +79,7 @@ const ProtectedLayout = () => {
   }
 
   return (
-    <MainLayout sidebar={<Sidebar />}>
+    <MainLayout pathname={pathname}>
       <Suspense fallback={<LoadingSpinner />}>
         <Outlet />
       </Suspense>
@@ -100,11 +96,16 @@ const rootRoute = createRootRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
-  component: () => (
-    <Suspense fallback={<LoadingSpinner />}>
-      <Login />
-    </Suspense>
-  ),
+  component: () => {
+    const search = useLocation({ select: (location) => location.searchStr });
+    const name = new URLSearchParams(search).get("site");
+    const site = name && /^[a-z0-9][a-z0-9._-]{0,89}$/i.test(name) ? name : undefined;
+    return (
+      <Suspense fallback={<LoadingSpinner />}>
+        <Login site={site} />
+      </Suspense>
+    );
+  },
 });
 
 const inviteRoute = createRoute({
@@ -209,6 +210,12 @@ const galleryRoute = createRoute({
   ),
 });
 
+const sitesRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: "/sites",
+  component: Sites,
+});
+
 // Route Tree
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -221,6 +228,7 @@ const routeTree = rootRoute.addChildren([
     importRoute,
     folderRoute,
     galleryRoute,
+    sitesRoute,
   ]),
 ]);
 

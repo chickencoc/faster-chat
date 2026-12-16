@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "crypto";
 import { DB_CONSTANTS } from "@faster-chat/shared";
+import { AUTH } from "../constants.js";
 
 const KST_OFFSET_MS = 9 * DB_CONSTANTS.MILLISECONDS_PER_HOUR;
 
@@ -51,6 +52,25 @@ export function createUserUtils({ db }) {
       return { sessionId, expiresAt };
     },
 
+    createSiteSession(userId) {
+      const sessionId = randomBytes(DB_CONSTANTS.SESSION_ID_BYTES).toString("hex");
+      const now = Date.now();
+      const expiresAt = now + AUTH.SITE_SESSION_SECONDS * 1000;
+      db.query(
+        "INSERT INTO site_sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
+      ).run(digestSessionToken(sessionId), userId, now, expiresAt);
+      return { sessionId, expiresAt };
+    },
+
+    hasSiteSession(sessionId, userId) {
+      if (!sessionId) {
+        return false;
+      }
+      return !!db
+        .query("SELECT 1 FROM site_sessions WHERE id = ? AND user_id = ? AND expires_at > ?")
+        .get(digestSessionToken(sessionId), userId, Date.now());
+    },
+
     getSession(sessionId, { touch = false } = {}) {
       const now = Date.now();
       const digest = digestSessionToken(sessionId);
@@ -87,15 +107,18 @@ export function createUserUtils({ db }) {
     },
 
     deleteUserSessions(userId) {
-      const stmt = db.prepare("DELETE FROM sessions WHERE user_id = ?");
-      stmt.run(userId);
+      db.transaction(() => {
+        db.query("DELETE FROM sessions WHERE user_id = ?").run(userId);
+        db.query("DELETE FROM site_sessions WHERE user_id = ?").run(userId);
+      })();
     },
 
     cleanExpiredSessions() {
       const now = Date.now();
       const stmt = db.prepare("DELETE FROM sessions WHERE expires_at <= ? OR last_seen_at <= ?");
       const result = stmt.run(now, now - DB_CONSTANTS.SESSION_IDLE_TIMEOUT_MS);
-      return result.changes;
+      const sites = db.query("DELETE FROM site_sessions WHERE expires_at <= ?").run(now);
+      return result.changes + sites.changes;
     },
 
     getAllUsers() {
@@ -126,8 +149,12 @@ export function createUserUtils({ db }) {
     },
 
     deleteUser(userId) {
-      const stmt = db.prepare("DELETE FROM users WHERE id = ?");
-      stmt.run(userId);
+      db.transaction(() => {
+        db.query("DELETE FROM sites WHERE file_id IN (SELECT id FROM files WHERE user_id = ?)").run(
+          userId
+        );
+        db.query("DELETE FROM users WHERE id = ?").run(userId);
+      })();
     },
   };
 }

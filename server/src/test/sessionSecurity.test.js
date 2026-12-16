@@ -16,12 +16,16 @@ test("migration revokes legacy sessions and new sessions store only a digest", (
       .run("legacy", userId, realNow() + 86400000, realNow());
     migrations.find(({ id }) => id === 14).up(database);
     expect(database.query("SELECT count(*) AS count FROM sessions").get().count).toBe(0);
+    for (const migration of migrations.filter(({ id }) => id > 14)) {
+      migration.up(database);
+    }
     expect(users.getUserById(userId)).toBeTruthy();
 
     const minute = 60000;
     let now = Date.parse("2026-11-13T13:30:00Z");
     Date.now = () => now;
     const { sessionId, expiresAt } = users.createSession(userId);
+    const site = users.createSiteSession(userId);
     expect(expiresAt).toBe(Date.parse("2026-11-13T15:00:00Z"));
     const row = database.query("SELECT id FROM sessions").get();
     expect(row.id).toBe(createHash("sha256").update(sessionId).digest("hex"));
@@ -42,6 +46,12 @@ test("migration revokes legacy sessions and new sessions store only a digest", (
     expect(fresh.expiresAt).toBe(expiresAt + 24 * 60 * minute);
     users.deleteSession(fresh.sessionId);
     expect(users.getSession(fresh.sessionId)).toBeNull();
+    now = site.expiresAt - 1;
+    users.cleanExpiredSessions();
+    expect(users.hasSiteSession(site.sessionId, userId)).toBe(true);
+    now = site.expiresAt;
+    expect(users.hasSiteSession(site.sessionId, userId)).toBe(false);
+    expect(users.cleanExpiredSessions()).toBe(1);
   } finally {
     Date.now = realNow;
     database.close();

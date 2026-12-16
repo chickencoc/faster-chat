@@ -5,8 +5,7 @@ import { UserMenu } from "@/components/ui/UserMenu";
 import { useChat } from "@/hooks/useChat";
 import { useChatVoice } from "@/hooks/useChatVoice";
 import { useChatMemoryEnabled } from "@/hooks/useMemoryStatus";
-import { useChatNavigation } from "@/hooks/useChatNavigation";
-import { useCreateChatMutation, useCreateMessageMutation } from "@/hooks/useChatsQuery";
+import { useCreateMessageMutation } from "@/hooks/useChatsQuery";
 import { useImageGeneration } from "@/hooks/useImageGeneration";
 import { useAuthState } from "@/state/useAuthState";
 import { useChatQuote } from "@/state/useChatQuote";
@@ -34,8 +33,6 @@ import VoiceSettings from "./VoiceSettings";
 import VoiceStatusIndicator from "./VoiceStatusIndicator";
 
 const ChatInterface = ({ chatId, chat }) => {
-  const { navigateToChat } = useChatNavigation();
-  const createChatMutation = useCreateChatMutation();
   const userId = useAuthState((state) => state.user?.id);
   const hasQuote = useChatQuote((state) => state.quote?.chatId === chatId);
   const setPreferredModel = useUiState((state) => state.setPreferredModel);
@@ -114,14 +111,6 @@ const ChatInterface = ({ chatId, chat }) => {
     }
   };
 
-  const handleNewChat = async () => {
-    try {
-      const newChat = await createChatMutation.mutateAsync();
-      navigateToChat(newChat.id);
-    } catch (err) {
-      toast.error(err.message || "Failed to create new chat");
-    }
-  };
   const scrollContainerRef = useRef(null);
   const isFollowingBottom = useRef(true);
   const prependAnchor = useRef(null);
@@ -310,8 +299,8 @@ const ChatInterface = ({ chatId, chat }) => {
     <div className="bg-theme-canvas relative z-0 flex h-full flex-1 flex-col">
       <div className="relative flex-1">
         <div className="pointer-events-none sticky top-0 z-10 flex items-center justify-between bg-transparent px-3 py-3 md:py-4">
-          <div className="pointer-events-auto flex items-center gap-3">
-            <SidebarToolbar onNewChat={handleNewChat} onSearch={() => {}} />
+          <div className="pointer-events-auto p-1">
+            <SidebarToolbar />
           </div>
 
           <div className="pointer-events-auto flex items-center gap-2 p-1">

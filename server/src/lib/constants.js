@@ -20,6 +20,8 @@ export const ENDPOINT_RATE_LIMITS = {
  * Authentication configuration
  */
 export const AUTH = {
+  SITE_SESSION_COOKIE: "site_session",
+  SITE_SESSION_SECONDS: 30 * 24 * 60 * 60,
   TRUST_PROXY: process.env.TRUST_PROXY === "true",
   REGISTRATION_LOCK_MESSAGE: "Registration requires an invite link. Ask an administrator for one.",
   INVITE_INVALID_MESSAGE: "This invite link is invalid, expired, or already used.",

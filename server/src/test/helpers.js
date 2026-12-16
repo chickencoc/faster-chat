@@ -17,6 +17,7 @@ export function resetDatabase() {
   db.exec("DELETE FROM user_memories");
   db.exec("DELETE FROM messages");
   db.exec("DELETE FROM message_files");
+  db.exec("DELETE FROM sites");
   db.exec("DELETE FROM files");
   db.exec("DELETE FROM chats");
   db.exec("DELETE FROM folders");

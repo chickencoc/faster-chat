@@ -1,13 +1,15 @@
 import { createPortal } from "preact/compat";
-import { useEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const Modal = ({ isOpen = true, onClose, title, children }) => {
   const modalRef = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) {
       return;
     }
@@ -16,7 +18,7 @@ const Modal = ({ isOpen = true, onClose, title, children }) => {
 
     const handleKeyDown = (e) => {
       if (e.key === "Escape") {
-        onClose();
+        closeRef.current();
         return;
       }
 

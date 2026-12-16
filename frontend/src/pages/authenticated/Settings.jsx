@@ -3,13 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuthState } from "@/state/useAuthState";
 import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { FontSelector } from "@/components/settings/FontSelector";
-import { ThemeSelector } from "@/components/settings/ThemeSelector";
+import { ModeSelector } from "@/components/settings/ModeSelector";
 import { useThemeStore } from "@/state/useThemeStore";
 import { Switch } from "@/components/ui/Switch";
 import AccountEmail from "@/components/settings/AccountEmail";
 import { apiFetch } from "@/lib/api";
 import { KEYBOARD_SHORTCUTS } from "@faster-chat/shared";
-import { LayoutGrid, Keyboard } from "lucide-preact";
+import { ArrowLeft, Keyboard } from "lucide-preact";
 
 const MemorySection = lazy(() => import("@/components/settings/MemorySection"));
 const tokenFormat = new Intl.NumberFormat("en-US");
@@ -74,8 +74,8 @@ const Settings = () => {
             type="button"
             onClick={returnToChat}
             disabled={isReturning}
-            className="text-theme-text hover:text-theme-text border-theme-surface hover:border-theme-surface-strong hover:bg-theme-surface mt-1 flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-60">
-            <LayoutGrid size={16} />
+            className="text-theme-text hover:text-theme-text border-theme-surface hover:border-theme-surface-strong hover:bg-theme-surface mt-1 hidden items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-60 md:flex">
+            <ArrowLeft size={16} />
             <span>Return to chat</span>
           </button>
         </div>
@@ -145,7 +145,7 @@ const Settings = () => {
           {/* Appearance */}
           <div className="border-theme-surface bg-theme-canvas-alt rounded-lg border p-6">
             <h2 className="text-theme-text mb-4 text-lg font-semibold">Appearance</h2>
-            <ThemeSelector />
+            <ModeSelector />
 
             <div className="border-theme-surface mt-6 flex items-center justify-between border-t pt-4">
               <div>

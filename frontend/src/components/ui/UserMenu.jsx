@@ -1,19 +1,73 @@
 import { useAuthState } from "@/state/useAuthState";
 import { Menu, MenuButton, MenuItems, MenuItem } from "@headlessui/react";
 import { useNavigate } from "@tanstack/react-router";
-import { Download, FolderOpen, LogOut, Settings, Shield, User } from "lucide-preact";
+import { Download, FolderOpen, LayoutGrid, LogOut, Settings, Shield, User } from "lucide-preact";
+import { toast } from "sonner";
 
-export const UserMenu = () => {
+const links = [
+  { to: "/admin", label: "Admin Panel", icon: Shield, adminOnly: true },
+  { to: "/settings", label: "Settings", icon: Settings },
+  { to: "/import", label: "Import Chats", icon: Download },
+  { to: "/gallery", label: "File Storage", icon: FolderOpen },
+  { to: "/sites", label: "Sites", icon: LayoutGrid },
+];
+
+export const isUserMenuPath = (path) => links.some(({ to }) => to === path);
+
+const DropdownItem = (props) => <MenuItem as="button" {...props} />;
+
+export function UserMenuItems({ pathname, onSelect }) {
   const { user, logout, isLoading } = useAuthState();
   const navigate = useNavigate();
+  const Item = pathname ? "button" : DropdownItem;
+  const itemStyle =
+    "ease-snappy flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors duration-75";
 
-  const handleLogout = async () => {
+  async function handleLogout() {
     try {
       await logout();
-    } catch (error) {
-      console.error("Logout failed:", error);
+    } catch {
+      toast.error("Sign out failed. Please try again.");
     }
-  };
+  }
+
+  return (
+    <>
+      {links
+        .filter(({ adminOnly }) => !adminOnly || user?.role === "admin")
+        .map(({ to, label, icon: Icon }) => (
+          <Item
+            key={to}
+            type="button"
+            aria-current={pathname === to ? "page" : undefined}
+            onClick={() => {
+              onSelect?.();
+              navigate({ to });
+            }}
+            className={`${itemStyle} ${
+              pathname === to
+                ? "bg-theme-primary/10 text-theme-primary font-medium"
+                : "text-theme-text-muted hover:bg-theme-surface-strong/50 hover:text-theme-text data-[focus]:bg-theme-surface-strong/50"
+            }`}>
+            <Icon size={16} />
+            <span>{label}</span>
+          </Item>
+        ))}
+      <hr className="border-theme-border mx-2 my-1" />
+      <Item
+        type="button"
+        onClick={handleLogout}
+        disabled={isLoading}
+        className={`${itemStyle} text-theme-red hover:bg-theme-red/10 data-[focus]:bg-theme-red/10 disabled:opacity-50`}>
+        <LogOut size={16} />
+        <span>Sign Out</span>
+      </Item>
+    </>
+  );
+}
+
+export const UserMenu = () => {
+  const user = useAuthState((state) => state.user);
 
   if (!user) {
     return null;
@@ -35,44 +89,7 @@ export const UserMenu = () => {
           )}
         </div>
         <div className="p-1">
-          {user.role === "admin" && (
-            <MenuItem
-              as="button"
-              onClick={() => navigate({ to: "/admin" })}
-              className="text-theme-text-muted hover:text-theme-text data-[focus]:bg-theme-surface-strong/50 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors">
-              <Shield size={16} />
-              <span>Admin Panel</span>
-            </MenuItem>
-          )}
-          <MenuItem
-            as="button"
-            onClick={() => navigate({ to: "/settings" })}
-            className="text-theme-text-muted hover:text-theme-text data-[focus]:bg-theme-surface-strong/50 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors">
-            <Settings size={16} />
-            <span>Settings</span>
-          </MenuItem>
-          <MenuItem
-            as="button"
-            onClick={() => navigate({ to: "/import" })}
-            className="text-theme-text-muted hover:text-theme-text data-[focus]:bg-theme-surface-strong/50 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors">
-            <Download size={16} />
-            <span>Import Chats</span>
-          </MenuItem>
-          <MenuItem
-            as="button"
-            onClick={() => navigate({ to: "/gallery" })}
-            className="text-theme-text-muted hover:text-theme-text data-[focus]:bg-theme-surface-strong/50 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors">
-            <FolderOpen size={16} />
-            <span>File Storage</span>
-          </MenuItem>
-          <MenuItem
-            as="button"
-            onClick={handleLogout}
-            disabled={isLoading}
-            className="text-theme-red hover:bg-theme-red/10 data-[focus]:bg-theme-red/10 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors disabled:opacity-50">
-            <LogOut size={16} />
-            <span>Sign Out</span>
-          </MenuItem>
+          <UserMenuItems />
         </div>
       </MenuItems>
     </Menu>

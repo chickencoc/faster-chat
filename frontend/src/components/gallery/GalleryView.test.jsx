@@ -200,6 +200,41 @@ describe("GalleryView", () => {
     expect(screen.getByText(doc.filename)).toBeTruthy();
   });
 
+  test("creates a site only for HTML and locks the linked file until site removal", async () => {
+    const doc = { id: "html-1", filename: "page.html", mimeType: "text/html", size: 20 };
+    const site = { slug: "page", isPublic: false };
+    let linked = false;
+    fetchMock.mockImplementation(async (url) => {
+      if (url === "/api/sites") {
+        linked = true;
+        return site;
+      }
+      return { files: [...galleryImages, { ...doc, siteSlug: linked ? site.slug : null }] };
+    });
+    capturedNavigate = vi.fn();
+    renderWithClient(<GalleryView />);
+    const card = (await screen.findByText(doc.filename)).closest("article");
+    fireEvent.click(screen.getByRole("button", { name: "Sites로 website 만들기" }));
+    const dialog = screen.getByRole("dialog", { name: "Sites에 게시할까요?" });
+    expect(within(dialog).getByText(doc.filename)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/sites")).toBe(false);
+    expect(capturedNavigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Sites로 website 만들기" }));
+    fireEvent.click(screen.getByRole("button", { name: "비공개로 게시" }));
+    await waitFor(() => expect(capturedNavigate).toHaveBeenCalledWith({ to: "/sites" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/sites", {
+      method: "POST",
+      body: JSON.stringify({ fileId: doc.id }),
+    });
+    const manage = await within(card).findByRole("button", { name: "Sites에서 관리" });
+    expect(within(card).getByRole("button", { name: "Delete file" }).disabled).toBe(true);
+    fireEvent.click(manage);
+    expect(capturedNavigate).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/sites")).toHaveLength(1);
+  });
+
   test("confirms deletion, keeps the file after a failed delete and removes it on success", async () => {
     renderWithClient(<GalleryView />);
     const card = (await screen.findByText("gen_1.png")).closest("article");

@@ -28,10 +28,10 @@ export const authClient = {
     }
   },
 
-  async login(username, password) {
+  async login(username, password, site) {
     return apiFetch("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, site }),
     });
   },
 

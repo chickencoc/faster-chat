@@ -29,6 +29,7 @@ const RegisterSchema = z.object({
 const LoginSchema = z.object({
   username: z.string(),
   password: z.string(),
+  site: z.string().min(1).max(120).optional(),
 });
 
 export function _resetRateLimits() {
@@ -159,7 +160,7 @@ authRouter.post("/login", async (c) => {
   const ip = getClientIP(c);
 
   const body = await c.req.json();
-  const { username, password } = LoginSchema.parse(body);
+  const { username, password, site } = LoginSchema.parse(body);
 
   if (
     !checkRateLimit(`login:ip:${ip}`) ||
@@ -185,6 +186,24 @@ authRouter.post("/login", async (c) => {
     return c.json({ error: "Invalid credentials" }, HTTP_STATUS.UNAUTHORIZED);
   }
 
+  if (site) {
+    const published = dbUtils.getSiteBySlug(site);
+    if (published?.user_id !== user.id) {
+      return c.json(
+        { error: "Only the publisher can access this private site." },
+        HTTP_STATUS.FORBIDDEN
+      );
+    }
+    const { sessionId, expiresAt } = dbUtils.createSiteSession(user.id);
+    dbUtils.createAuditLog(user.id, "site_login", "site", String(published.id), null, ip);
+    setCookie(c, AUTH.SITE_SESSION_COOKIE, sessionId, {
+      ...COOKIE_OPTIONS,
+      path: "/_/sites/",
+      maxAge: AUTH.SITE_SESSION_SECONDS,
+      expires: new Date(expiresAt),
+    });
+    return c.json({ session: { expiresAt } });
+  }
   dbUtils.createAuditLog(user.id, "login", "user", String(user.id), null, ip);
 
   dbUtils.updateLastActive(user.id);

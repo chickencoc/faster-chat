@@ -4,7 +4,7 @@ import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { useAuthState } from "@/state/useAuthState";
 import { useFileDragDrop } from "@/hooks/useFileDragDrop";
 import { chatKeys } from "@/hooks/useChatsQuery";
-import { Upload, FileText, CheckCircle, AlertCircle, Loader2, LayoutGrid } from "lucide-preact";
+import { Upload, FileText, CheckCircle, AlertCircle, Loader2, ArrowLeft } from "lucide-preact";
 import { toast } from "sonner";
 import { validateImportFile, importChatGPTConversations } from "@/utils/importConversation";
 import { IMPORT_CONSTANTS } from "@faster-chat/shared";
@@ -193,8 +193,8 @@ const Import = () => {
             type="button"
             onClick={returnToChat}
             disabled={isReturning || isImporting}
-            className="text-theme-text hover:text-theme-text border-theme-surface hover:border-theme-surface-strong hover:bg-theme-surface mt-1 flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-60">
-            <LayoutGrid size={16} />
+            className="text-theme-text hover:text-theme-text border-theme-surface hover:border-theme-surface-strong hover:bg-theme-surface mt-1 hidden items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-60 md:flex">
+            <ArrowLeft size={16} />
             <span>Return to chat</span>
           </button>
         </div>

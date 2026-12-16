@@ -11,13 +11,17 @@ export function securityHeaders() {
     if (process.env.NODE_ENV === "production") {
       c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     }
-    if (c.get("htmlPreview")) {
-      c.header("X-Frame-Options", "SAMEORIGIN");
+    const hosted = c.get("hostedSite");
+    if (hosted || c.get("htmlPreview")) {
+      c.header("X-Frame-Options", hosted ? "DENY" : "SAMEORIGIN");
+      if (hosted) {
+        c.header("Cross-Origin-Opener-Policy", "same-origin");
+      }
       c.header("Referrer-Policy", "no-referrer");
       c.header("Cache-Control", "no-store");
       c.header(
         "Content-Security-Policy",
-        "sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; media-src https: data: blob:; base-uri 'none'; form-action 'none'"
+        `sandbox allow-scripts; frame-ancestors ${hosted ? "'none'" : "'self'"}; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; media-src https: data: blob:; base-uri 'none'; form-action 'none'`
       );
       return;
     }

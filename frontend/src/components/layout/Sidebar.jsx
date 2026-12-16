@@ -293,9 +293,6 @@ const Sidebar = () => {
   const toggleSidebarCollapse = useUiState((state) => state.toggleSidebarCollapse);
   const { data: settings } = useAppSettingsQuery();
   const appName = settings?.appName;
-  const isUtilityRoute = pathname === "/admin" || pathname === "/settings";
-  const forceExpanded = isUtilityRoute && !isMobile;
-  const effectiveCollapsed = forceExpanded ? false : sidebarCollapsed;
 
   // Derive filtered chats from search query
   const filteredChats = searchWithHighlights(searchQuery, chats ?? [], "title");
@@ -381,16 +378,7 @@ const Sidebar = () => {
     if (isMobile) {
       return isSidebarOpen ? "translate-x-0" : "-translate-x-full";
     }
-    return effectiveCollapsed ? "-translate-x-full" : "translate-x-0";
-  };
-
-  const handleTitleClick = async () => {
-    if (isUtilityRoute || effectiveCollapsed) {
-      await handleNewChat();
-      if (!isMobile && sidebarCollapsed) {
-        toggleSidebarCollapse();
-      }
-    }
+    return sidebarCollapsed ? "-translate-x-full" : "translate-x-0";
   };
 
   return (
@@ -408,12 +396,7 @@ const Sidebar = () => {
         className={`bg-theme-canvas-alt border-theme-surface-strong ease-snappy fixed inset-y-0 left-0 z-50 flex w-72 transform-gpu flex-col border-r transition-transform duration-300 select-none [&_input]:select-text ${getSidebarTransform()}`}>
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-4 pb-6">
-          <div
-            className="min-w-0 cursor-pointer"
-            onClick={handleTitleClick}
-            title={
-              isUtilityRoute ? "Return to chat" : effectiveCollapsed ? "Expand sidebar" : undefined
-            }>
+          <div className="min-w-0">
             <h1 className="text-theme-text truncate text-xl font-extrabold tracking-tight">
               {appName}
             </h1>
@@ -429,7 +412,7 @@ const Sidebar = () => {
           )}
 
           {/* Desktop Collapse Toggle */}
-          {!forceExpanded && !effectiveCollapsed && !isMobile && (
+          {!sidebarCollapsed && !isMobile && (
             <button
               onClick={toggleSidebarCollapse}
               className="text-theme-text-muted hover:text-theme-text hover:bg-theme-surface-strong/50 hidden rounded-md p-1 transition-colors md:block">

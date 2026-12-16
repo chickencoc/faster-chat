@@ -261,25 +261,33 @@ filesRouter.delete("/:id", async (c) => {
     return c.json({ error: access.reason }, statusCode);
   }
 
-  const deleted = db.transaction(() => {
-    // Remember the reply boundary so a deleted output never selects an older answer's file.
-    if (file.meta?.type === "generated" || file.meta?.type === "generated-document") {
-      db.query(
-        `
+  const deleted = db
+    .transaction(() => {
+      if (db.query("SELECT 1 FROM sites WHERE file_id = ?").get(fileId)) {
+        return null;
+      }
+      // Remember the reply boundary so a deleted output never selects an older answer's file.
+      if (file.meta?.type === "generated" || file.meta?.type === "generated-document") {
+        db.query(
+          `
         UPDATE messages SET metadata = json_set(COALESCE(metadata, '{}'), '$.generatedFileDeleted', 1)
         WHERE role = 'assistant' AND id IN (SELECT message_id FROM message_files WHERE file_id = ?)
       `
-      ).run(fileId);
-    }
-    if (!dbUtils.deleteFile(fileId)) {
-      return false;
-    }
-    if (dbUtils.getFileCountByPath(file.path) === 0) {
-      rmSync(path.join(PROJECT_ROOT, file.path), { force: true });
-    }
-    return true;
-  })();
+        ).run(fileId);
+      }
+      if (!dbUtils.deleteFile(fileId)) {
+        return false;
+      }
+      if (dbUtils.getFileCountByPath(file.path) === 0) {
+        rmSync(path.join(PROJECT_ROOT, file.path), { force: true });
+      }
+      return true;
+    })
+    .immediate();
 
+  if (deleted === null) {
+    return c.json({ error: "Delete the linked site in Sites first." }, HTTP_STATUS.CONFLICT);
+  }
   if (!deleted) {
     return c.json({ error: "File not found" }, HTTP_STATUS.NOT_FOUND);
   }
@@ -303,6 +311,7 @@ filesRouter.get("/", async (c) => {
     isFavorite: !!file.is_favorite,
     isGenerated: file.meta?.type === "generated" || file.meta?.type === "generated-document",
     isLongMessage: !!file.meta?.isLongMessage,
+    siteSlug: file.site_slug,
     chatId: file.meta?.chatId ?? null,
     prompt: file.meta?.prompt ?? null,
     model: file.meta?.model ?? null,

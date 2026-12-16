@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { useAuthState } from "@/state/useAuthState";
-import { chatKeys, galleryKeys } from "./queryKeys";
+import { chatKeys, galleryKeys, siteKeys } from "./queryKeys";
 
 export function useFileStorage() {
   const queryClient = useQueryClient();
@@ -38,8 +38,22 @@ export function useFileStorage() {
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
 
+  const createSite = useMutation({
+    mutationFn: (fileId) =>
+      apiFetch("/api/sites", { method: "POST", body: JSON.stringify({ fileId }) }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey });
+      queryClient.invalidateQueries({ queryKey: siteKeys.list(userId) });
+    },
+  });
+
   const deletion = useMutation({
     mutationFn: (id) => apiFetch(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onError: (error) => {
+      if (error.status === 409) {
+        queryClient.invalidateQueries({ queryKey });
+      }
+    },
     onSuccess: async (_result, id) => {
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(
@@ -52,5 +66,12 @@ export function useFileStorage() {
     },
   });
 
-  return { files: data?.files ?? [], isLoading, error, toggleFavorite: favorite.mutate, deletion };
+  return {
+    files: data?.files ?? [],
+    isLoading,
+    error,
+    toggleFavorite: favorite.mutate,
+    deletion,
+    createSite,
+  };
 }

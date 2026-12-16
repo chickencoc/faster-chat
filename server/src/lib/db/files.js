@@ -62,7 +62,8 @@ export function createFileUtils({ db }) {
     },
 
     getFilesByUserId(userId) {
-      const stmt = db.prepare("SELECT * FROM files WHERE user_id = ? ORDER BY created_at DESC");
+      const stmt = db.prepare(`SELECT f.*, s.slug AS site_slug FROM files f
+        LEFT JOIN sites s ON s.file_id = f.id WHERE f.user_id = ? ORDER BY f.created_at DESC`);
       return stmt.all(userId).map(parseFileMeta);
     },
 

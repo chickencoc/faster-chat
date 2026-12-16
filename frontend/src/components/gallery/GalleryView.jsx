@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
 import fuzzysort from "fuzzysort";
 import { formatFileSize } from "@faster-chat/shared";
 import {
@@ -11,6 +12,7 @@ import {
   FileCode,
   FileText,
   FolderOpen,
+  Globe,
   MessageSquare,
   Search,
   Star,
@@ -24,8 +26,10 @@ import { Button } from "@/components/ui/button";
 
 const ACTION_BUTTON =
   "text-theme-text-muted hover:text-theme-text hover:bg-theme-surface-strong/60 cursor-pointer rounded-md p-2 transition-colors";
+const CORNER_BUTTON =
+  "bg-theme-canvas/90 hover:bg-theme-canvas ease-snappy absolute top-2 cursor-pointer rounded-full p-2 shadow-sm transition-colors duration-75";
 
-function FileCard({ file, onFavorite, onPreview, onDelete }) {
+function FileCard({ file, onFavorite, onPreview, onDelete, onSite, creating }) {
   const navigate = useNavigate();
   const kind = previewKind(file);
   const isImage = kind === "image";
@@ -34,6 +38,7 @@ function FileCard({ file, onFavorite, onPreview, onDelete }) {
   const favoriteLabel = file.isFavorite ? "Remove from favorites" : "Add to favorites";
   const model = file.modelDisplayName || file.model;
   const previewLabel = `Preview ${file.filename}`;
+  const siteLabel = file.siteSlug ? "Sites에서 관리" : "Sites로 website 만들기";
 
   return (
     <article className="bg-theme-canvas-alt border-theme-border hover:border-theme-surface-strong group flex min-w-0 flex-col overflow-hidden rounded-xl border transition-colors">
@@ -65,13 +70,24 @@ function FileCard({ file, onFavorite, onPreview, onDelete }) {
           aria-label={favoriteLabel}
           title={favoriteLabel}
           aria-pressed={file.isFavorite}
-          className="bg-theme-canvas/90 hover:bg-theme-canvas absolute top-2 right-2 cursor-pointer rounded-full p-2 shadow-sm transition-colors">
+          className={`${CORNER_BUTTON} left-2`}>
           <Star
             size={16}
             className={file.isFavorite ? "text-theme-yellow" : "text-theme-text-muted"}
             fill={file.isFavorite ? "currentColor" : "none"}
           />
         </button>
+        {kind === "html" && (
+          <button
+            type="button"
+            onClick={onSite}
+            disabled={creating}
+            title={siteLabel}
+            aria-label={siteLabel}
+            className={`${CORNER_BUTTON} right-2 ${file.siteSlug ? "text-theme-primary" : "text-theme-text-muted hover:text-theme-text"}`}>
+            <Globe size={16} />
+          </button>
+        )}
       </div>
       <div className="flex flex-1 flex-col gap-1.5 p-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -140,9 +156,10 @@ function FileCard({ file, onFavorite, onPreview, onDelete }) {
           <button
             type="button"
             onClick={onDelete}
+            disabled={!!file.siteSlug || creating}
             aria-label="Delete file"
-            title="Delete file"
-            className={`${ACTION_BUTTON} hover:text-theme-red ml-auto`}>
+            title={file.siteSlug ? "Sites에서 사이트를 먼저 삭제해주세요." : "Delete file"}
+            className={`${ACTION_BUTTON} enabled:hover:text-theme-red ml-auto disabled:cursor-not-allowed disabled:opacity-40`}>
             <Trash2 size={16} />
           </button>
         </div>
@@ -152,15 +169,17 @@ function FileCard({ file, onFavorite, onPreview, onDelete }) {
 }
 
 export default function GalleryView() {
-  const { files, isLoading, error, toggleFavorite, deletion } = useFileStorage();
+  const { files, isLoading, error, toggleFavorite, deletion, createSite } = useFileStorage();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState("ALL");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [previewId, setPreviewId] = useState(null);
   const [deleteId, setDeleteId] = useState(null);
+  const [publishId, setPublishId] = useState(null);
   const preview = files.find((file) => file.id === previewId);
   const target = files.find((file) => file.id === deleteId);
+  const publishFile = files.find((file) => file.id === publishId && !file.siteSlug);
   const filtered = files.filter((file) => {
     if (favoritesOnly && !file.isFavorite) {
       return false;
@@ -178,6 +197,19 @@ export default function GalleryView() {
     deletion.reset();
   }
 
+  function publishSite() {
+    createSite.mutate(publishFile.id, {
+      onSuccess: (site) => {
+        setPublishId(null);
+        if (!site.isPublic) {
+          toast.success("비공개 사이트를 만들었습니다.");
+        }
+        navigate({ to: "/sites" });
+      },
+      onError: (error) => toast.error(error.message || "사이트를 만들 수 없습니다."),
+    });
+  }
+
   return (
     <div className="flex h-full flex-col">
       <header className="border-theme-border border-b px-4 pt-5 sm:px-6">
@@ -187,7 +219,7 @@ export default function GalleryView() {
               type="button"
               title="Return to chat"
               aria-label="Return to chat"
-              className={ACTION_BUTTON}
+              className={`${ACTION_BUTTON} hidden md:block`}
               onClick={() => navigate({ to: "/" })}>
               <ArrowLeft size={19} />
             </button>
@@ -256,12 +288,33 @@ export default function GalleryView() {
                 onFavorite={() => toggleFavorite(file.id)}
                 onPreview={() => setPreviewId(file.id)}
                 onDelete={() => setDeleteId(file.id)}
+                onSite={() => (file.siteSlug ? navigate({ to: "/sites" }) : setPublishId(file.id))}
+                creating={createSite.isPending && createSite.variables === file.id}
               />
             ))}
           </div>
         )}
       </div>
       {preview && <FilePreview file={preview} onClose={() => setPreviewId(null)} />}
+      {publishFile && (
+        <Modal
+          title="Sites에 게시할까요?"
+          onClose={() => !createSite.isPending && setPublishId(null)}>
+          <p className="text-theme-text mb-2 font-medium wrap-anywhere">{publishFile.filename}</p>
+          <p className="text-theme-text-muted text-sm leading-relaxed">
+            처음에는 게시한 계정으로 로그인해야 볼 수 있습니다. 공개 여부는 Sites에서 변경할 수
+            있습니다.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button plain onClick={() => setPublishId(null)} disabled={createSite.isPending}>
+              취소
+            </Button>
+            <Button color="theme" onClick={publishSite} disabled={createSite.isPending}>
+              {createSite.isPending ? "게시 중..." : "비공개로 게시"}
+            </Button>
+          </div>
+        </Modal>
+      )}
       {target && (
         <Modal title="Delete file?" onClose={closeDelete}>
           <p className="text-theme-text text-sm leading-relaxed wrap-anywhere">
@@ -274,10 +327,16 @@ export default function GalleryView() {
               that text.
             </p>
           )}
-          {deletion.isError && (
+          {target.siteSlug || deletion.error?.status === 409 ? (
             <p role="alert" className="text-theme-red mt-3 text-sm">
-              Could not delete the file. Please try again.
+              Sites에서 사이트를 먼저 삭제해주세요.
             </p>
+          ) : (
+            deletion.isError && (
+              <p role="alert" className="text-theme-red mt-3 text-sm">
+                Could not delete the file. Please try again.
+              </p>
+            )
           )}
           <div className="mt-5 flex justify-end gap-2">
             <Button plain onClick={closeDelete} disabled={deletion.isPending}>
@@ -285,7 +344,7 @@ export default function GalleryView() {
             </Button>
             <Button
               color="red"
-              disabled={deletion.isPending}
+              disabled={deletion.isPending || !!target.siteSlug || deletion.error?.status === 409}
               onClick={() => deletion.mutate(target.id, { onSuccess: closeDelete })}>
               {deletion.isPending ? "Deleting..." : "Delete"}
             </Button>

@@ -1,23 +1,30 @@
 import { useState } from "preact/hooks";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { LockKeyhole } from "lucide-preact";
 import { useAuthState } from "@/state/useAuthState";
 import { authClient } from "@/lib/authClient";
 import ChatBackdrop from "./ChatBackdrop";
+import SpaceBackdrop from "./SpaceBackdrop";
 
-const AuthPage = ({ inviteToken }) => {
+const AuthPage = ({ inviteToken, site }) => {
   const { data: setup } = useQuery({
     queryKey: ["auth", "setup"],
     queryFn: () => authClient.getSetup(),
+    enabled: !site,
   });
   const { data: inviteValid, isLoading: inviteLoading } = useQuery({
     queryKey: ["auth", "invite", inviteToken],
     queryFn: () => authClient.validateInvite(inviteToken),
     enabled: Boolean(inviteToken),
   });
+  const siteLogin = useMutation({
+    mutationFn: () => authClient.login(username, password, site),
+    onSuccess: () => window.location.replace("/_/sites/" + encodeURIComponent(site)),
+  });
 
   const needsSetup = setup?.needsSetup === true;
   const hasInvite = Boolean(inviteToken) && inviteValid === true;
-  const canRegister = needsSetup || hasInvite;
+  const canRegister = !site && (needsSetup || hasInvite);
   const inviteInvalid = Boolean(inviteToken) && !inviteLoading && inviteValid === false;
 
   const [isLogin, setIsLogin] = useState(!inviteToken);
@@ -27,11 +34,17 @@ const AuthPage = ({ inviteToken }) => {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
-  const { login, register, isLoading, error, clearError } = useAuthState();
+  const { login, register, isLoading: chatLoading, error: chatError, clearError } = useAuthState();
   const [validationError, setValidationError] = useState("");
+  const isLoading = site ? siteLogin.isPending : chatLoading;
+  const error = site ? siteLogin.error?.message : chatError;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (site) {
+      siteLogin.mutate();
+      return;
+    }
     clearError();
     setValidationError("");
 
@@ -60,12 +73,23 @@ const AuthPage = ({ inviteToken }) => {
 
   return (
     <div className="bg-theme-canvas flex min-h-screen items-center justify-center px-4">
-      <ChatBackdrop />
+      {site ? <SpaceBackdrop /> : <ChatBackdrop />}
       <div className="relative w-full max-w-md">
         <div className="border-theme-surface bg-theme-canvas-alt rounded-xl border p-8 shadow-lg">
-          <h1 className="text-theme-text mb-6 text-center text-2xl font-bold">
-            {showRegister ? "Create Account" : "Sign In"}
-          </h1>
+          {site ? (
+            <div className="mb-6 text-center">
+              <div className="bg-theme-primary/10 text-theme-primary mx-auto mb-3 flex size-11 items-center justify-center rounded-xl">
+                <LockKeyhole size={22} />
+              </div>
+              <h1 className="text-theme-text-muted text-sm font-normal">
+                사이트를 게시한 계정으로 로그인해주세요.
+              </h1>
+            </div>
+          ) : (
+            <h1 className="text-theme-text mb-6 text-center text-2xl font-bold">
+              {showRegister ? "Create Account" : "Sign In"}
+            </h1>
+          )}
 
           {inviteInvalid && (
             <div className="bg-theme-red/10 text-theme-red mb-4 rounded-md p-3 text-sm">

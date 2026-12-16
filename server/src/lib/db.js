@@ -12,6 +12,7 @@ import { createModelUtils } from "./db/models.js";
 import { migrations } from "./db/migrations/index.js";
 import { createProviderUtils } from "./db/providers.js";
 import { createSettingUtils } from "./db/settings.js";
+import { createSiteUtils } from "./db/sites.js";
 import { createUsageUtils } from "./db/usage.js";
 import { createUserUtils } from "./db/users.js";
 
@@ -82,6 +83,7 @@ Object.assign(
   createChatUtils({ db }),
   createFolderUtils({ db, buildUpdateFields }),
   createSettingUtils({ db, encryptApiKey, decryptApiKey }),
+  createSiteUtils({ db }),
   createAuditUtils({ db }),
   createMemoryUtils({ db }),
   createInviteUtils({ db }),

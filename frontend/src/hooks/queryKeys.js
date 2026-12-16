@@ -25,6 +25,10 @@ export const galleryKeys = {
   list: (userId) => [...galleryKeys.all(userId), "list"],
 };
 
+export const siteKeys = {
+  list: (userId) => ["sites", userId],
+};
+
 export const memoryKeys = {
   all: (userId) => ["memory", userId],
   status: (userId) => [...memoryKeys.all(userId), "status"],

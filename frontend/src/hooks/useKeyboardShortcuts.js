@@ -9,7 +9,7 @@ import { getShortcut } from "@faster-chat/shared";
  * Global keyboard shortcuts hook.
  * Shortcut definitions live in @faster-chat/shared/constants/shortcuts.js
  */
-export function useKeyboardShortcuts() {
+export function useKeyboardShortcuts({ chatSidebar = true } = {}) {
   const { navigateToChat } = useChatNavigation();
   const createChatMutation = useCreateChatMutation();
   const isMobile = useIsMobile();
@@ -22,7 +22,7 @@ export function useKeyboardShortcuts() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       // Toggle sidebar - Ctrl+B
-      if (getShortcut("toggleSidebar").check(e)) {
+      if (chatSidebar && getShortcut("toggleSidebar").check(e)) {
         e.preventDefault();
         if (isMobile) {
           toggleSidebar();
@@ -37,7 +37,7 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         createChatMutation.mutateAsync({}).then((newChat) => {
           navigateToChat(newChat.id);
-          if (!isMobile && sidebarCollapsed) {
+          if (chatSidebar && !isMobile && sidebarCollapsed) {
             toggleSidebarCollapse();
           }
         });
@@ -45,7 +45,7 @@ export function useKeyboardShortcuts() {
       }
 
       // Focus search - Ctrl+K
-      if (getShortcut("focusSearch").check(e)) {
+      if (chatSidebar && getShortcut("focusSearch").check(e)) {
         e.preventDefault();
         if (isMobile) {
           setSidebarOpen(true);
@@ -60,6 +60,7 @@ export function useKeyboardShortcuts() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    chatSidebar,
     isMobile,
     sidebarCollapsed,
     toggleSidebar,

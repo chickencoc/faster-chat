@@ -107,9 +107,10 @@ const FolderHeader = ({ folder, onUpdate, onDelete, onToggleSidebar, sidebarColl
       {sidebarCollapsed && (
         <button
           onClick={onToggleSidebar}
-          className="text-theme-text-muted hover:text-theme-text hover:bg-theme-surface ease-snappy -ml-2 rounded-lg p-2 transition-colors"
-          title="Open sidebar">
-          <PanelLeft size={20} />
+          className="chat-header-action"
+          title="Open Sidebar"
+          aria-label="Open Sidebar">
+          <PanelLeft size={19} />
         </button>
       )}
 
