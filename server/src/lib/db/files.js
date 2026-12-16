@@ -105,7 +105,8 @@ export function createFileUtils({ db }) {
             AND json_extract(f.meta, '$.type') IN ('generated', 'generated-document')
             AND COALESCE(json_extract(f.meta, '$.chatId'), m.chat_id) = m.chat_id
           WHERE m.chat_id = ? AND m.user_id = ? AND m.role = 'assistant' AND m.id IS NOT ?
-            AND (f.id IS NOT NULL OR json_extract(m.metadata, '$.generatedFileDeleted') = 1)
+            AND (f.id IS NOT NULL OR json_extract(m.metadata, '$.generatedFileDeleted') = 1
+                 OR json_extract(m.metadata, '$.generatedFileDownloadFailed') = 1)
         )
         SELECT id, filename FROM outputs
         WHERE reply = (SELECT reply FROM outputs ORDER BY sent DESC, seq DESC LIMIT 1)

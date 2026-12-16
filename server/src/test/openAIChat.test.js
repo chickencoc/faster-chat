@@ -1,5 +1,10 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
-import { FILE_GENERATION_INSTRUCTION_V2, getSystemPrompt } from "@faster-chat/shared";
+import { unlink } from "node:fs/promises";
+import {
+  FILE_GENERATION_INSTRUCTION_V2,
+  getMimeFromExtension,
+  getSystemPrompt,
+} from "@faster-chat/shared";
 import {
   createTestApp,
   resetDatabase,
@@ -9,6 +14,7 @@ import {
 } from "./helpers.js";
 import { dbUtils } from "../lib/db.js";
 import { encryptApiKey } from "../lib/encryption.js";
+import { calculateFileHash } from "../lib/fileUtils.js";
 import { createOpenAIToolUsageTracker } from "../lib/openAIToolUsage.js";
 
 test("counts every in-progress web search item, including repeated IDs", () => {
@@ -704,4 +710,253 @@ test("generated files are copied once, saved with the reply, and downloadable wi
       await makeRequest(app, "DELETE", `/api/files/${file.id}`, { cookie });
     }
   }
+});
+
+describe("OpenAI edits of a stored assistant file", () => {
+  const chatId = "edit-generated-file";
+  const original =
+    "<!doctype html><style>body{font-family:serif}</style><h1>초대장</h1><!--keep:592-->";
+  const prompt = "방금 만들어준 html에서 폰트를 noto sans kr로 변경해줘. google web font 사용해서";
+  const base = "https://api.openai.com/v1";
+  const endpoint = "/api/chats/" + chatId + "/completion";
+  let app, cookie, user, originalFetch, sourceId, calls, upload, request;
+  const sourcePath = (name) => "/mnt/data/internal-" + name;
+  const storedPath = (id) => new URL("../../data/uploads/artifacts/" + id, import.meta.url);
+
+  async function saveOutput(filename, data, message) {
+    const id = crypto.randomUUID();
+    const stored = "artifacts/" + id;
+    const bytes = await Bun.write(storedPath(id), data);
+    dbUtils.createFile(
+      id,
+      user.id,
+      filename,
+      stored,
+      "server/data/uploads/" + stored,
+      getMimeFromExtension(filename.split(".").at(-1)),
+      bytes,
+      calculateFileHash(Buffer.from(data)),
+      { type: "generated-document", chatId }
+    );
+    dbUtils.createMessage(crypto.randomUUID(), chatId, user.id, "assistant", message, null, [id]);
+    return id;
+  }
+
+  const ask = async (content = prompt, generationId) => {
+    const msg = dbUtils.createMessage(crypto.randomUUID(), chatId, user.id, "user", content);
+    const res = await makeRequest(app, "POST", endpoint, {
+      cookie,
+      body: {
+        model: "gpt-6-luna",
+        generationId,
+        replyTo: { id: msg.id, createdAt: msg.created_at },
+      },
+    });
+    const body = await res.text();
+    return { status: res.status, body };
+  };
+
+  beforeEach(async () => {
+    resetDatabase();
+    app = createTestApp();
+    ({ user, cookie } = await seedAdminUser(app));
+    const { encryptedKey, iv, authTag } = encryptApiKey("sk-fixture");
+    const provider = dbUtils.createProvider(
+      "openai",
+      "OpenAI",
+      "official",
+      null,
+      encryptedKey,
+      iv,
+      authTag
+    );
+    dbUtils.createModel(provider, "gpt-6-luna", "Luna", true, "text");
+    dbUtils.createChat(chatId, user.id);
+    sourceId = await saveOutput(
+      "simple_invitation.html",
+      original,
+      "[초대장](sandbox:/mnt/data/simple_invitation.html)"
+    );
+    originalFetch = globalThis.fetch;
+    calls = [];
+    upload = request = undefined;
+    globalThis.fetch = async (url, init) => {
+      const route = String(url).slice(base.length);
+      calls.push([init.method ?? "GET", route]);
+      expect(String(url).startsWith(base + "/")).toBe(true);
+      expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-fixture");
+      if (route === "/containers") {
+        return Response.json({ id: "cntr_original" });
+      }
+      if (route === "/containers/cntr_original/files") {
+        upload = init.body.get("file");
+        return Response.json({
+          id: "cfile_input",
+          bytes: upload.size,
+          container_id: "cntr_original",
+          path: sourcePath(upload.name),
+        });
+      }
+      if (route === "/containers/cntr_original" && init.method === "DELETE") {
+        return Response.json({ deleted: true });
+      }
+      if (route === "/containers/cntr_original/files/cfile_result/content") {
+        return new Response(original.replace("serif", "Noto Sans KR"));
+      }
+      if (route !== "/responses") {
+        throw new Error("Unexpected request");
+      }
+      request = JSON.parse(init.body);
+      const item = { type: "message", id: "msg_edit" };
+      const events = [
+        { type: "response.output_item.added", item, output_index: 0 },
+        {
+          type: "response.output_text.delta",
+          item_id: item.id,
+          delta: "[Download](sandbox:/mnt/data/updated.html)",
+        },
+        {
+          type: "response.output_text.annotation.added",
+          annotation: {
+            type: "container_file_citation",
+            container_id: "cntr_original",
+            file_id: "cfile_result",
+            filename: "updated.html",
+            start_index: 0,
+            end_index: 8,
+          },
+        },
+        { type: "response.output_item.done", item, output_index: 0 },
+        { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
+      ];
+      return new Response(events.map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""), {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    };
+  });
+
+  afterEach(async () => {
+    globalThis.fetch = originalFetch;
+    for (const file of dbUtils.getFilesByUserId(user.id)) {
+      await makeRequest(app, "DELETE", "/api/files/" + file.id, { cookie });
+    }
+  });
+
+  test("mounts exact bytes at the current Code Interpreter path and saves the edited copy before cleanup", async () => {
+    const result = await ask();
+    expect(result.status).toBe(200);
+    expect(calls).toEqual([
+      ["POST", "/containers"],
+      ["POST", "/containers/cntr_original/files"],
+      ["POST", "/responses"],
+      ["GET", "/containers/cntr_original/files/cfile_result/content"],
+      ["DELETE", "/containers/cntr_original"],
+    ]);
+    expect(await upload.text()).toBe(original);
+    expect(request.tools).toContainEqual({ type: "code_interpreter", container: "cntr_original" });
+    expect(request.tool_choice).toEqual({ type: "code_interpreter" });
+    expect(JSON.stringify(request.input.at(-1))).toContain(sourcePath("simple_invitation.html"));
+    expect(JSON.stringify(request.input)).not.toContain("keep:592");
+    const files = dbUtils.getFilesByUserId(user.id);
+    expect(files).toHaveLength(2);
+    for (const file of files) {
+      const res = await makeRequest(app, "GET", "/api/files/" + file.id + "/content", { cookie });
+      expect(await res.text()).toBe(
+        file.id === sourceId ? original : original.replace("serif", "Noto Sans KR")
+      );
+    }
+    expect(dbUtils.getMessagesByChatAndUserPaginated(chatId, user.id).at(-2).content).toBe(prompt);
+  });
+
+  test("an edit immediately after the file can refer to just the requested change", async () => {
+    const result = await ask("제목만 '같이 가요'로 바꿔줘.");
+    expect(result.status).toBe(200);
+    expect(await upload?.text()).toBe(original);
+  });
+
+  test("a file-only reply is eligible for follow-up edits and preserves binary Office data", async () => {
+    const data = await Bun.file(new URL("./fixtures/test.xlsx", import.meta.url)).arrayBuffer();
+    await saveOutput("stock.xlsx", data, "");
+    const result = await ask("제목만 '목록'으로 바꿔줘.");
+    expect(result.status).toBe(200);
+    expect(upload?.name).toBe("stock.xlsx");
+    expect(await upload.arrayBuffer()).toEqual(data);
+  });
+
+  test("does not attach files for unrelated changes or changes after a plain text answer", async () => {
+    dbUtils.createMessage("plain", chatId, user.id, "assistant", "회의록 제목입니다.");
+    await ask("제목만 '같이 가요'로 바꿔줘.");
+    expect(upload).toBeUndefined();
+    expect(request.tool_choice).toBe("auto");
+  });
+
+  test("a rejected upload stops before model generation and releases the temporary container", async () => {
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = (url, init) =>
+      String(url).endsWith("/files")
+        ? new Response("upload rejected", { status: 403 })
+        : fetchBefore(url, init);
+    const result = await ask();
+    expect(result.status).toBe(502);
+    expect(result.body).toContain("이전 파일");
+    expect(calls).toEqual([
+      ["POST", "/containers"],
+      ["DELETE", "/containers/cntr_original"],
+    ]);
+    expect(dbUtils.getLatestMessage(chatId, user.id).role).toBe("user");
+  });
+
+  test("stopping during an upload releases the container without a model call or a failure", async () => {
+    const generationId = crypto.randomUUID();
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith("/files")) {
+        await makeRequest(app, "DELETE", endpoint + "/" + generationId, { cookie });
+        init.signal.throwIfAborted();
+      }
+      return fetchBefore(url, init);
+    };
+    const result = await ask(prompt, generationId);
+    expect(result.status).toBe(200);
+    expect(result.body).toContain('"type":"abort"');
+    expect(calls).toEqual([
+      ["POST", "/containers"],
+      ["DELETE", "/containers/cntr_original"],
+    ]);
+    expect(dbUtils.getLatestMessage(chatId, user.id).role).toBe("user");
+  });
+
+  test("a missing source prevents any provider calls", async () => {
+    await unlink(storedPath(sourceId));
+    const result = await ask();
+    expect(result.status).toBe(409);
+    expect(result.body).toContain("원본");
+    expect(calls).toEqual([]);
+  });
+
+  test("a changed source with unchanged length prevents any provider calls", async () => {
+    await Bun.write(storedPath(sourceId), original.replace("592", "593"));
+    const result = await ask();
+    expect(result.status).toBe(409);
+    expect(calls).toEqual([]);
+  });
+
+  test("an incomplete upload stops before generation and releases the container", async () => {
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = (url, init) =>
+      String(url).endsWith("/files")
+        ? Response.json({
+            id: "cfile_input",
+            bytes: 1,
+            container_id: "cntr_original",
+            path: sourcePath("simple_invitation.html"),
+          })
+        : fetchBefore(url, init);
+    const result = await ask();
+    expect(result.status).toBe(502);
+    expect(calls).toEqual([
+      ["POST", "/containers"],
+      ["DELETE", "/containers/cntr_original"],
+    ]);
+  });
 });

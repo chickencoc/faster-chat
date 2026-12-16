@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { streamText } from "ai";
+import { createUIMessageStreamResponse, streamText } from "ai";
 import { openai } from "@ai-sdk/openai";
 import db, { dbUtils } from "../lib/db.js";
 import { ensureSession } from "../middleware/auth.js";
@@ -11,6 +11,7 @@ import {
   MESSAGE_CONSTANTS,
   DEFAULT_SYSTEM_PROMPT_ID,
   FILE_GENERATION_INSTRUCTION_V2,
+  FILE_CATEGORIES,
   getSystemPrompt,
   COMPLETION_CONSTANTS,
   WEB_SEARCH_CONSTANTS,
@@ -31,7 +32,12 @@ import {
   openAIUsageFields,
   traceOpenAIStream,
 } from "../lib/openAIDebug.js";
-import { createGeneratedFileTransform, resolvePreviousFile } from "../lib/generatedFiles.js";
+import {
+  createGeneratedFileTransform,
+  prepareDocumentContainer,
+  PREVIOUS_DOCUMENT_INSTRUCTION,
+  resolvePreviousFile,
+} from "../lib/generatedFiles.js";
 import { createGeneratedImageTransform } from "../lib/generatedImages.js";
 import {
   createAnswerTextDetector,
@@ -40,7 +46,7 @@ import {
   keepGenerationRunning,
 } from "../lib/chatGeneration.js";
 import { humanizeProviderError } from "../lib/providerErrors.js";
-import { preflightAttachments } from "../lib/fileUtils.js";
+import { getAttachmentCategory, preflightAttachments } from "../lib/fileUtils.js";
 import { ENDPOINT_RATE_LIMITS } from "../lib/constants.js";
 import {
   wrapModelWithMemory,
@@ -552,6 +558,7 @@ chatsRouter.post(
     let generation;
     let isOpenAI = false;
     let debug;
+    let documentContainer;
     let handedOff = false;
     try {
       const body = await c.req.json();
@@ -595,7 +602,6 @@ chatsRouter.post(
             replacedMessageId ? 1 : 0,
             true
           )
-          .filter((msg) => msg.role !== "assistant" || msg.content.trim())
           .map(messageDetails);
 
       generation = {
@@ -634,18 +640,19 @@ chatsRouter.post(
         chatId,
         user.id,
         lastUserMsg?.content,
-        replacedMessageId
+        replacedMessageId,
+        { hasAttachments: lastUserMsg?.fileIds?.length, previousReply: history.at(-2) }
       );
       if (previousFile?.error) {
         return c.json({ error: previousFile.error }, HTTP_STATUS.BAD_REQUEST);
       }
-      if (previousFile && !lastUserMsg.fileIds?.includes(previousFile.id)) {
-        lastUserMsg.fileIds = [...(lastUserMsg.fileIds ?? []), previousFile.id];
+      const attachmentIds = new Set(
+        history.filter((m) => m.role === "user").flatMap((m) => m.fileIds || [])
+      );
+      if (previousFile) {
+        attachmentIds.add(previousFile.id);
       }
-
-      const allFileIds = [
-        ...new Set(history.filter((m) => m.role === "user").flatMap((m) => m.fileIds || [])),
-      ];
+      const allFileIds = [...attachmentIds];
 
       const allFiles = allFileIds.length ? dbUtils.getFilesByIdsForUser(allFileIds, user.id) : [];
       if (allFiles.length !== allFileIds.length) {
@@ -673,14 +680,69 @@ chatsRouter.post(
       const filesById = new Map(allFiles.map((f) => [f.id, f]));
 
       const nativeOpenAI = supportsOpenAIReasoning(modelRecord.provider_name, modelId);
+      const abortSignal = AbortSignal.any([
+        generation.controller.signal,
+        AbortSignal.timeout(MAX_GENERATION_DURATION_MS),
+      ]);
+      const apiKey =
+        nativeOpenAI && modelRecord.provider_encrypted_key
+          ? decryptApiKey(
+              modelRecord.provider_encrypted_key,
+              modelRecord.provider_iv,
+              modelRecord.provider_auth_tag
+            )
+          : "";
+      let instructions = nativeOpenAI
+        ? `${systemPrompt.content}\n\n${FILE_GENERATION_INSTRUCTION_V2}`
+        : systemPrompt.content;
+      const original = previousFile && filesById.get(previousFile.id);
+      let modelHistory = history.filter((msg) => msg.role !== "assistant" || msg.content.trim());
+      if (nativeOpenAI && original && getAttachmentCategory(original) !== FILE_CATEGORIES.IMAGE) {
+        try {
+          documentContainer = await prepareDocumentContainer(original, apiKey, abortSignal, debug);
+        } catch (error) {
+          if (generation.controller.signal.aborted) {
+            debug?.log("stream.aborted", { reason: "user_stop" });
+            return createUIMessageStreamResponse({
+              stream: ReadableStream.from([{ type: "abort" }]),
+            });
+          }
+          debug?.log("file.prepare_failed", openAIErrorFields(error));
+          if (error.code === "ENOENT" || error.code === "SOURCE_CHANGED") {
+            return c.json(
+              { error: "이전 파일의 원본이 없거나 변경되었습니다. 원본 파일을 다시 첨부해주세요." },
+              HTTP_STATUS.CONFLICT
+            );
+          }
+          return c.json(
+            {
+              error:
+                "이전 파일을 작업 공간에 준비할 수 없어 요청을 중단했습니다. 원본을 확인한 뒤 다시 시도해주세요.",
+            },
+            HTTP_STATUS.BAD_GATEWAY
+          );
+        }
+        instructions += `\n\n${PREVIOUS_DOCUMENT_INSTRUCTION}`;
+        const reference =
+          "\n\n[Previous assistant output] " +
+          JSON.stringify({
+            filename: original.filename,
+            path: documentContainer.path,
+          });
+        modelHistory = modelHistory.map((msg) =>
+          msg !== lastUserMsg
+            ? msg
+            : {
+                ...msg,
+                content: msg.content + reference,
+                fileIds: msg.fileIds?.filter((id) => id !== original.id),
+              }
+        );
+      } else if (original && !lastUserMsg.fileIds?.includes(original.id)) {
+        lastUserMsg.fileIds = [...(lastUserMsg.fileIds ?? []), original.id];
+      }
       const messages = applyCacheControl(
-        await convertToModelMessages(
-          history,
-          nativeOpenAI
-            ? `${systemPrompt.content}\n\n${FILE_GENERATION_INSTRUCTION_V2}`
-            : systemPrompt.content,
-          filesById
-        ),
+        await convertToModelMessages(modelHistory, instructions, filesById),
         modelId
       );
 
@@ -691,19 +753,13 @@ chatsRouter.post(
       if (nativeOpenAI) {
         const tools = {
           webSearch: openai.tools.webSearch({}),
-          codeInterpreter: openai.tools.codeInterpreter(),
+          codeInterpreter: openai.tools.codeInterpreter({ container: documentContainer?.id }),
         };
         const transforms = [
           createGeneratedFileTransform({
             userId: user.id,
             chatId,
-            apiKey: modelRecord.provider_encrypted_key
-              ? decryptApiKey(
-                  modelRecord.provider_encrypted_key,
-                  modelRecord.provider_iv,
-                  modelRecord.provider_auth_tag
-                )
-              : "",
+            apiKey,
             fileIds: generatedFileIds,
             debug,
             onFailure: () => {
@@ -741,6 +797,9 @@ chatsRouter.post(
           );
         }
         toolConfig = { tools, experimental_transform: transforms };
+        if (documentContainer) {
+          toolConfig.toolChoice = { type: "tool", toolName: "codeInterpreter" };
+        }
       } else if (validated.webSearch) {
         const metadata = dbUtils.getModelMetadata(modelRecord.id);
         if (metadata?.supports_tools) {
@@ -766,10 +825,6 @@ chatsRouter.post(
       const hasAnswerText = createAnswerTextDetector();
       let ttftMs = null;
       let streamError = false;
-      const abortSignal = AbortSignal.any([
-        generation.controller.signal,
-        AbortSignal.timeout(MAX_GENERATION_DURATION_MS),
-      ]);
       if (isOpenAI) dbUtils.recordOpenAIChatRequest(user.id, modelId, requestedAt);
       if (debug) {
         toolConfig.experimental_transform = [
@@ -937,6 +992,7 @@ chatsRouter.post(
         response,
         () => {
           activeGenerations.delete(chatId);
+          void documentContainer?.dispose();
           toolUsageTracker?.finish();
         },
         debug,
@@ -965,6 +1021,7 @@ chatsRouter.post(
       return c.json({ error: "Completion failed" }, HTTP_STATUS.INTERNAL_SERVER_ERROR);
     } finally {
       if (generation && !handedOff) {
+        void documentContainer?.dispose();
         generation.stream.resolve(null);
         generation.controller.abort();
         activeGenerations.delete(chatId);

@@ -905,7 +905,7 @@ describe("chat completion - referencing a previous output", () => {
       iv,
       authTag
     );
-    dbUtils.createModel(provider, "gpt-6.1-sol", "Sol", true, "text");
+    dbUtils.createModel(provider, "stub-model", "Model without Code Interpreter", true, "text");
     dbUtils.createChat(chatId, user.id);
     dbUtils.createChat("other", user.id);
     const old = await createFile("old.md", "Earlier reply data");
@@ -936,7 +936,7 @@ describe("chat completion - referencing a previous output", () => {
     const response = await makeRequest(app, "POST", `/api/chats/${chatId}/completion`, {
       cookie,
       body: {
-        model: "gpt-6.1-sol",
+        model: "stub-model",
         memoryEnabled: false,
         replyTo: { id: saved.id, createdAt: saved.created_at },
       },
@@ -963,6 +963,42 @@ describe("chat completion - referencing a previous output", () => {
     expect(resolvePreviousFile(chatId, user.id, "otherstock.csv를 생성해줘")).toBeNull();
   });
 
+  test("recognizes follow-up edits without a literal 'previous file' or filename", async () => {
+    const html = await createFile("simple_invitation.html", "<h1>Invite</h1>");
+    dbUtils.createMessage("invite", chatId, user.id, "assistant", "다운로드", null, [html]);
+    const select = (text) => resolvePreviousFile(chatId, user.id, text);
+    for (const prompt of [
+      "방금 만들어준 html에서 폰트를 noto sans kr로 변경해줘. google web font 사용해서",
+      "파일의 개략도가 너무 한국 지형하고 차이가 커 좀 더 구체적으로 지리를 표현해줘.",
+      "이전 파일에서 지도만 무료 일반 지도를 사용해줘",
+      "방금 만든 HTML에서 제목만 바꿔줘",
+      "이 파일에서 제목만 수정해 줘.",
+    ]) {
+      expect(select(prompt)?.id).toBe(html);
+    }
+    for (const prompt of [
+      "간단한 초대장 페이지 만들어줘.",
+      "새로운 HTML 파일을 만들어줘",
+      "HTML에서 폰트 바꾸는 방법은?",
+      "프로필 파일의 확장자가 뭐야?",
+    ]) {
+      expect(select(prompt)).toBeNull();
+    }
+    const previousReply = { role: "assistant", fileIds: [html] };
+    const afterFile = (text, hasAttachments = false) =>
+      resolvePreviousFile(chatId, user.id, text, undefined, { previousReply, hasAttachments });
+    expect(afterFile("추가로 오늘 뉴스 알려줘")).toBeNull();
+    expect(afterFile("HTML에서 글씨를 변경하는 방법은?")).toBeNull();
+    expect(afterFile("제목만 수정해줘", true)).toBeNull();
+    expect(afterFile("이 파일의 폰트만 바꿔줘", true)).toBeNull();
+    expect(afterFile("이전 파일의 사진을 첨부 이미지로 바꿔줘", true)?.id).toBe(html);
+    expect(afterFile("수정할 수 있는 새 HTML 파일을 만들어줘")).toBeNull();
+    expect(afterFile("이전 파일에 https://example.com 링크를 추가해줘")?.id).toBe(html);
+    expect(afterFile("이전 파일의 제목만 수정해서 invitation-v2.html로 저장해줘")?.id).toBe(html);
+    expect(afterFile("없는.html을 수정해줘")).toHaveProperty("error");
+    expect(afterFile("초대장과 별개로 새 HTML 파일을 만들고 버튼을 추가해줘")).toBeNull();
+  });
+
   test("does not substitute older, uploaded, deleted or cross-user outputs", async () => {
     const other = await seedMemberUser(app, cookie);
     const select = (text) => resolvePreviousFile(chatId, user.id, text);
@@ -981,5 +1017,20 @@ describe("chat completion - referencing a previous output", () => {
     }
     expect(select("이전에 생성했던 파일")).toHaveProperty("error");
     expect(select("stock.csv를 확인해줘")).toBeNull();
+  });
+
+  test("a failed file save cannot silently switch an edit to an older version", () => {
+    dbUtils.createMessage("failed", chatId, user.id, "assistant", "다운로드", null, null, {
+      generatedFileDownloadFailed: true,
+    });
+    expect(resolvePreviousFile(chatId, user.id, "이전 파일을 수정해줘")).toHaveProperty("error");
+    const previousReply = { role: "assistant", metadata: { generatedFileDownloadFailed: true } };
+    expect(
+      resolvePreviousFile(chatId, user.id, "제목만 바꿔줘", undefined, { previousReply })
+    ).toHaveProperty("error");
+  });
+
+  test("ordinary creation requests without a prior file are not treated as edits", () => {
+    expect(resolvePreviousFile("empty-chat", user.id, "이미지를 추가해줘")).toBeNull();
   });
 });
