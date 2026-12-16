@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import { randomUUID } from "crypto";
-import { mkdir, rename, unlink, writeFile } from "fs/promises";
+import { rmSync } from "fs";
+import { mkdir, rename, writeFile } from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
 import { FILE_CATEGORIES, formatFileSize } from "@faster-chat/shared";
-import { dbUtils } from "../lib/db.js";
+import db, { dbUtils } from "../lib/db.js";
 import { ensureSession } from "../middleware/auth.js";
 import { createRateLimiter } from "../middleware/rateLimiter.js";
 import { HTTP_STATUS } from "../lib/httpStatus.js";
@@ -163,6 +164,22 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
   });
 });
 
+filesRouter.get("/preview/html", (c) => {
+  c.set("htmlPreview", true);
+  return c.html(`<!doctype html><meta charset="utf-8"><script>
+    if (parent !== window) {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = ({ data }) => {
+        channel.port1.close();
+        document.open();
+        document.write(data);
+        document.close();
+      };
+      parent.postMessage("html-preview-ready", location.origin, [channel.port2]);
+    }
+  </script>`);
+});
+
 filesRouter.get("/:id", async (c) => {
   const user = c.get("user");
   const fileId = c.req.param("id");
@@ -244,22 +261,27 @@ filesRouter.delete("/:id", async (c) => {
     return c.json({ error: access.reason }, statusCode);
   }
 
-  const deleted = dbUtils.deleteFile(fileId);
+  const deleted = db.transaction(() => {
+    // Remember the reply boundary so a deleted output never selects an older answer's file.
+    if (file.meta?.type === "generated" || file.meta?.type === "generated-document") {
+      db.query(
+        `
+        UPDATE messages SET metadata = json_set(COALESCE(metadata, '{}'), '$.generatedFileDeleted', 1)
+        WHERE role = 'assistant' AND id IN (SELECT message_id FROM message_files WHERE file_id = ?)
+      `
+      ).run(fileId);
+    }
+    if (!dbUtils.deleteFile(fileId)) {
+      return false;
+    }
+    if (dbUtils.getFileCountByPath(file.path) === 0) {
+      rmSync(path.join(PROJECT_ROOT, file.path), { force: true });
+    }
+    return true;
+  })();
 
   if (!deleted) {
     return c.json({ error: "File not found" }, HTTP_STATUS.NOT_FOUND);
-  }
-
-  // Delete from disk only when no other row references the same object
-  const diskPath = path.join(PROJECT_ROOT, file.path);
-  if (dbUtils.getFileCountByPath(file.path) === 0) {
-    try {
-      await unlink(diskPath);
-    } catch (error) {
-      if (error.code !== "ENOENT") {
-        console.error("Failed to delete file from disk:", error);
-      }
-    }
   }
 
   return c.json({ message: "File deleted successfully" });
@@ -268,7 +290,6 @@ filesRouter.delete("/:id", async (c) => {
 filesRouter.get("/", async (c) => {
   const user = c.get("user");
 
-  // Get all files for user
   const files = dbUtils.getFilesByUserId(user.id);
 
   // Format response
@@ -279,6 +300,14 @@ filesRouter.get("/", async (c) => {
     sizeFormatted: formatFileSize(file.size),
     mimeType: file.mime_type,
     createdAt: file.created_at,
+    isFavorite: !!file.is_favorite,
+    isGenerated: file.meta?.type === "generated" || file.meta?.type === "generated-document",
+    isLongMessage: !!file.meta?.isLongMessage,
+    chatId: file.meta?.chatId ?? null,
+    prompt: file.meta?.prompt ?? null,
+    model: file.meta?.model ?? null,
+    modelDisplayName: file.meta?.modelDisplayName ?? null,
+    aspectRatio: file.meta?.aspectRatio ?? null,
   }));
 
   return c.json({

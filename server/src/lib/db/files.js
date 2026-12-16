@@ -54,7 +54,9 @@ export function createFileUtils({ db }) {
 
     getFileByUserIdAndHash(userId, hash) {
       const stmt = db.prepare(
-        "SELECT * FROM files WHERE user_id = ? AND hash = ? ORDER BY created_at ASC LIMIT 1"
+        `SELECT * FROM files WHERE user_id = ? AND hash = ?
+          AND COALESCE(json_extract(meta, '$.type'), '') NOT IN ('generated', 'generated-document')
+          ORDER BY created_at ASC LIMIT 1`
       );
       return parseFileMeta(stmt.get(userId, hash));
     },
@@ -69,6 +71,30 @@ export function createFileUtils({ db }) {
         "SELECT * FROM files WHERE user_id = ? AND json_extract(meta, '$.type') = 'generated' ORDER BY created_at DESC"
       );
       return stmt.all(userId).map(parseFileMeta);
+    },
+
+    getLatestGeneratedReplyFiles(chatId, userId, replacedMessageId = null) {
+      return db
+        .query(
+          `
+        WITH outputs AS (
+          SELECT m.id AS reply, m.created_at AS sent, m.rowid AS seq,
+                 f.id, f.filename, f.created_at, f.rowid AS file_seq
+          FROM messages m
+          LEFT JOIN message_files mf ON mf.message_id = m.id
+          LEFT JOIN files f ON f.id = mf.file_id AND f.user_id = m.user_id
+            AND json_extract(f.meta, '$.type') IN ('generated', 'generated-document')
+            AND COALESCE(json_extract(f.meta, '$.chatId'), m.chat_id) = m.chat_id
+          WHERE m.chat_id = ? AND m.user_id = ? AND m.role = 'assistant' AND m.id IS NOT ?
+            AND (f.id IS NOT NULL OR json_extract(m.metadata, '$.generatedFileDeleted') = 1)
+        )
+        SELECT id, filename FROM outputs
+        WHERE reply = (SELECT reply FROM outputs ORDER BY sent DESC, seq DESC LIMIT 1)
+          AND id IS NOT NULL
+        ORDER BY created_at DESC, file_seq DESC
+      `
+        )
+        .all(chatId, userId, replacedMessageId);
     },
 
     toggleFileFavorite(fileId) {

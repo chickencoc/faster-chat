@@ -160,12 +160,14 @@ export function createModelUtils({ db, buildUpdateFields }) {
       stmt.run(enabled ? 1 : 0, Date.now(), providerId);
     },
 
-    getDefaultModel() {
+    getDefaultTextModelWithProvider() {
       const stmt = db.prepare(`
-      SELECT m.*, p.name as provider_name
+      SELECT m.*, p.name as provider_name, p.base_url as provider_base_url,
+             p.encrypted_key as provider_encrypted_key, p.iv as provider_iv,
+             p.auth_tag as provider_auth_tag
       FROM models m
       JOIN providers p ON m.provider_id = p.id
-      WHERE m.is_default = 1 AND m.enabled = 1 AND p.enabled = 1
+      WHERE m.is_default = 1 AND m.model_type = 'text' AND m.enabled = 1 AND p.enabled = 1
       LIMIT 1
     `);
       return stmt.get();

@@ -120,6 +120,37 @@ describe("GET /api/images/gallery", () => {
     expect(res.status).toBe(401);
   });
 
+  test("File Storage lists the owner's uploads, generated documents and images in creation order", async () => {
+    const { user: member } = await seedMemberUser(app, adminCookie);
+    const image = seedFile({ userId: adminId, prompt: "blue sky", createdAt: 1000 });
+    seedFile({ userId: member.id, prompt: "private" });
+    const upload = seedFile({ userId: adminId, metaType: "upload", createdAt: 500 });
+    dbUtils.createFile("doc", adminId, "page.html", "page", "page", "text/html", 12, null, {
+      type: "generated-document",
+      chatId: "source-chat",
+    });
+    dbUtils.toggleFileFavorite("doc");
+    const response = await makeRequest(app, "GET", "/api/files", { cookie: adminCookie });
+    expect((await response.json()).files).toEqual([
+      expect.objectContaining({
+        id: "doc",
+        filename: "page.html",
+        isGenerated: true,
+        isFavorite: true,
+        chatId: "source-chat",
+      }),
+      expect.objectContaining({
+        id: image,
+        prompt: "blue sky",
+        isGenerated: true,
+        isFavorite: false,
+      }),
+      expect.objectContaining({ id: upload, isGenerated: false }),
+    ]);
+    const legacy = await makeRequest(app, "GET", "/api/images/gallery", { cookie: adminCookie });
+    expect((await legacy.json()).images.map((item) => item.id)).toEqual([image]);
+  });
+
   test("returns generated images with metadata fields from meta", async () => {
     const chatId = `chat-${Math.random().toString(36).slice(2)}`;
     dbUtils.createChat(chatId, adminId, "Art chat");

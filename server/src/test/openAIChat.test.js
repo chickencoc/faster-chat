@@ -59,6 +59,7 @@ test.each([
   ["gpt-6.1-sol", "0"],
   ["gpt-6-luna", "0"],
   ["gpt-6.2-sol", "1"],
+  ["gpt-6.3-astra", "0"],
 ])(
   "OpenAI Responses tools and request tracing for %s with OPENAI_DEBUG=%s",
   async (model, debug) => {
@@ -242,6 +243,52 @@ test.each([
     }
   }
 );
+
+test("first-message titles prefer the enabled default text model and fall back to the chat model", async () => {
+  resetDatabase();
+  const app = createTestApp();
+  const { cookie } = await seedAdminUser(app);
+  const { encryptedKey, iv, authTag } = encryptApiKey("sk-fixture");
+  const provider = dbUtils.createProvider(
+    "openai",
+    "OpenAI",
+    "official",
+    null,
+    encryptedKey,
+    iv,
+    authTag
+  );
+  const defaultId = dbUtils.createModel(provider, "gpt-6-luna", "Luna");
+  dbUtils.createModel(provider, "gpt-6.3-astra", "Astra");
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    calls.push(JSON.parse(init.body).model);
+    const item = { type: "message", id: "title" };
+    const events = [
+      { type: "response.output_item.added", output_index: 0, item },
+      { type: "response.output_text.delta", item_id: item.id, delta: "Test title" },
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.completed", response: { usage: { input_tokens: 3, output_tokens: 2 } } },
+    ];
+    return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+  try {
+    for (const isDefault of [true, false]) {
+      dbUtils.updateModel(defaultId, { isDefault });
+      const res = await makeRequest(app, "POST", "/api/chats", {
+        cookie,
+        body: { message: { role: "user", model: "gpt-6.3-astra", content: "First question" } },
+      });
+      expect((await res.json()).title).toBe("Test title");
+    }
+    expect(calls).toEqual(["gpt-6-luna", "gpt-6.3-astra"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 describe("background completion", () => {
   const chatId = "background-completion";

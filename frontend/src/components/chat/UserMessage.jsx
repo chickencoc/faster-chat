@@ -13,6 +13,48 @@ const iconClass =
 
 const cancelClass = "data-[hover]:bg-theme-surface-strong data-[active]:bg-theme-surface-strong";
 
+const COLLAPSED_HEIGHT = 650;
+
+function QuestionText({ content }) {
+  const textRef = useRef(null);
+  const [overflows, setOverflows] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  useLayoutEffect(() => {
+    const text = textRef.current;
+    const measure = () => setOverflows(text.offsetHeight > COLLAPSED_HEIGHT);
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <>
+      <div className="overflow-hidden" style={{ maxHeight: expanded ? "none" : COLLAPSED_HEIGHT }}>
+        <div
+          ref={textRef}
+          data-chat-message-text
+          className="user-message-text flow-root font-medium wrap-anywhere">
+          <MarkdownContent content={content} />
+        </div>
+      </div>
+      {overflows && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="text-theme-text-muted hover:text-theme-text mt-2 block cursor-pointer text-sm font-medium hover:underline">
+          {expanded ? "Close..." : "Show More..."}
+        </button>
+      )}
+    </>
+  );
+}
+
 export default function UserMessage({ message, onResend, canRetry }) {
   const [draft, setDraft] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
@@ -114,11 +156,7 @@ export default function UserMessage({ message, onResend, canRetry }) {
               </div>
             </>
           ) : (
-            <div
-              data-chat-message-text
-              className="user-message-text max-h-[60vh] overflow-y-auto font-medium wrap-anywhere">
-              <MarkdownContent content={content} />
-            </div>
+            <QuestionText content={content} />
           )}
         </div>
         {!editing && (

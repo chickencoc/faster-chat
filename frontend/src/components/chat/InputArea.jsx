@@ -1,6 +1,8 @@
-import { useRef, useEffect, useState } from "preact/hooks";
+import { useRef, useEffect, useLayoutEffect, useState } from "preact/hooks";
+import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
 import { UI_CONSTANTS, IMAGE_GENERATION } from "@faster-chat/shared";
 import {
+  Plus,
   Paperclip,
   Image,
   Send,
@@ -23,6 +25,8 @@ import { useUiState } from "@/state/useUiState";
 import { useChatQuote } from "@/state/useChatQuote";
 
 const FILE_INPUT_ID = "chat-input-file-upload";
+const toolClass =
+  "text-theme-text data-[focus]:bg-theme-surface-strong flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-50";
 const IMAGE_COUNTS = Array.from({ length: IMAGE_GENERATION.MAX_IMAGES }, (_, i) => i + 1);
 
 const InputArea = ({
@@ -52,11 +56,10 @@ const InputArea = ({
   onSetInput,
 }) => {
   const textareaRef = useRef(null);
+  const fileInputRef = useRef(null);
   const { uploadFiles, uploading, currentFile } = useFileUploader({
     onFilesUploaded,
   });
-  const pendingReference = useUiState((state) => state.pendingReference);
-  const clearPendingReference = useUiState((state) => state.clearPendingReference);
   const imageMode = useUiState((state) => state.imageMode);
   const toggleImageMode = useUiState((state) => state.toggleImageMode);
   const setImageMode = useUiState((state) => state.setImageMode);
@@ -120,32 +123,16 @@ const InputArea = ({
     };
   }, []);
 
-  // Consume a reference handed off from the gallery ("Use as reference")
-  useEffect(() => {
-    if (!pendingReference || !imageMode) return;
-    if (selectedFiles.length >= IMAGE_GENERATION.MAX_REFERENCE_IMAGES) {
-      toast.warning(
-        `You can attach up to ${IMAGE_GENERATION.MAX_REFERENCE_IMAGES} reference images`
-      );
-      clearPendingReference();
-      return;
-    }
-    onFilesUploaded([pendingReference]);
-    clearPendingReference();
-    if (textareaRef.current) {
-      textareaRef.current.focus();
-    }
-  }, [pendingReference, imageMode, selectedFiles.length, onFilesUploaded, clearPendingReference]);
-
   const insertPrompt = (text) => {
     onSetInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
   };
 
-  // Consume a prompt handed off from the gallery or reverse-prompt modal
+  // Consume a prompt handed off from suggestions
   useEffect(() => {
     if (!pendingPrompt) return;
     insertPrompt(pendingPrompt);
     clearPendingPrompt();
+    textareaRef.current?.focus();
   }, [pendingPrompt, clearPendingPrompt]);
 
   useEffect(() => {
@@ -162,13 +149,15 @@ const InputArea = ({
     toggleImageMode();
   };
 
-  const adjustHeight = (element) => {
+  useLayoutEffect(() => {
+    const element = textareaRef.current;
     element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, UI_CONSTANTS.INPUT_MAX_HEIGHT)}px`;
-  };
+    if (input) {
+      element.style.height = `${Math.min(element.scrollHeight, UI_CONSTANTS.INPUT_MAX_HEIGHT)}px`;
+    }
+  }, [input]);
 
   const handleChange = (e) => {
-    adjustHeight(e.target);
     if (!e.target.value) {
       setJustEnhanced(false);
     }
@@ -224,18 +213,10 @@ const InputArea = ({
       useChatQuote.getState().clearQuote(chatId);
       onClearFiles?.(); // references are consumed; don't leak them into the next message
       setImageMode(false); // Auto-reset after send
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
       return;
     }
 
     handleSubmit(e, content);
-
-    // Reset textarea height when clearing input
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-    }
   };
 
   const handleFileChange = (e) => {
@@ -260,7 +241,7 @@ const InputArea = ({
       onDragOver={handleDrag}
       onDrop={disabled || uploading ? undefined : handleDrop}>
       {dragActive && (
-        <div className="bg-theme-surface/80 pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl backdrop-blur-xxs">
+        <div className="bg-theme-surface/80 backdrop-blur-xxs pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl">
           <div className="text-theme-primary flex items-center gap-2">
             <Paperclip size={20} />
             <span className="text-sm font-medium">Drop files to attach</span>
@@ -278,12 +259,13 @@ const InputArea = ({
 
       <div className="flex w-full flex-col">
         <input
+          ref={fileInputRef}
           id={FILE_INPUT_ID}
           type="file"
           multiple
           onChange={handleFileChange}
           disabled={fileInputDisabled}
-          className="sr-only"
+          hidden
           accept={imageMode ? "image/*" : undefined}
         />
 
@@ -387,85 +369,64 @@ const InputArea = ({
         )}
 
         {/* Bottom Row - Tool Buttons + Send */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-1">
-          {/* Tool Buttons - Left */}
-          <div className="flex items-center gap-1">
-            {(!imageMode || supportsImageToImage) && (
-              <label
-                htmlFor={FILE_INPUT_ID}
-                className={`rounded-lg p-2 transition-colors ${
-                  fileInputDisabled
-                    ? "text-theme-muted/40 cursor-not-allowed opacity-50"
-                    : "text-theme-muted hover:text-theme-text hover:bg-theme-surface-strong/50 cursor-pointer"
-                }`}
-                title={imageMode ? "Attach reference images" : "Attach files"}
-                aria-label="Add attachment">
-                <Paperclip size={18} />
-              </label>
-            )}
-            <button
+        <div className="flex items-center justify-between gap-1 pb-1 sm:gap-2 sm:px-2">
+          <Menu as="div" className="relative shrink-0">
+            <MenuButton
               type="button"
-              onClick={handleToggleImageMode}
-              className={`rounded-lg p-2 transition-colors ${
-                imageMode
-                  ? "bg-theme-pink/20 text-theme-pink"
-                  : "text-theme-muted hover:bg-theme-pink/10 hover:text-theme-pink"
-              }`}
-              title={imageMode ? "Exit Image Mode" : "Generate Image"}
-              aria-label={imageMode ? "Exit image mode" : "Generate image"}
-              disabled={disabled}>
-              <Image size={18} />
-            </button>
-
-            {imageMode && (
-              <button
+              aria-label="Chat tools"
+              title="Chat tools"
+              className="text-theme-text hover:bg-theme-surface-strong data-[open]:bg-theme-surface-strong flex size-9 cursor-pointer items-center justify-center rounded-lg transition-colors duration-75">
+              <Plus size={21} />
+            </MenuButton>
+            <MenuItems className="bg-theme-canvas border-theme-border absolute bottom-full left-0 z-50 mb-2 w-max max-w-[75vw] rounded-xl border p-1 shadow-lg">
+              {(!imageMode || supportsImageToImage) && (
+                <MenuItem
+                  as="button"
+                  type="button"
+                  className={toolClass}
+                  disabled={fileInputDisabled}
+                  onClick={() => fileInputRef.current?.click()}>
+                  <Paperclip size={17} />
+                  {imageMode ? "Attach reference images" : "Attach files"}
+                </MenuItem>
+              )}
+              <MenuItem
+                as="button"
                 type="button"
-                onClick={() => setShowInspirationPanel(!showInspirationPanel)}
-                aria-expanded={showInspirationPanel}
-                aria-label="Inspiration library"
-                className={`rounded-lg p-2 transition-colors ${
-                  showInspirationPanel
-                    ? "bg-theme-yellow/20 text-theme-yellow"
-                    : "text-theme-muted hover:bg-theme-yellow/10 hover:text-theme-yellow"
-                }`}
-                title="Inspiration library">
-                <Lightbulb size={18} />
-              </button>
-            )}
+                className={toolClass}
+                disabled={!imageMode && disabled}
+                onClick={handleToggleImageMode}>
+                <Image size={17} />
+                {imageMode ? "Exit image mode" : "Generate image"}
+              </MenuItem>
+              {imageMode && (
+                <MenuItem
+                  as="button"
+                  type="button"
+                  className={toolClass}
+                  onClick={() => setShowInspirationPanel(!showInspirationPanel)}>
+                  <Lightbulb size={17} />
+                  Inspiration library
+                </MenuItem>
+              )}
+              {voiceControls && (
+                <MenuItem
+                  as="button"
+                  type="button"
+                  className={toolClass}
+                  disabled={!voiceControls.isSupported || (disabled && !voiceControls.isActive)}
+                  title={
+                    !voiceControls.isSupported ? "Voice not supported in this browser" : undefined
+                  }
+                  onClick={voiceControls.toggleConversation}>
+                  {voiceControls.isActive ? <MicOff size={17} /> : <Mic size={17} />}
+                  {voiceControls.isActive ? "Stop voice chat" : "Start voice chat"}
+                </MenuItem>
+              )}
+            </MenuItems>
+          </Menu>
 
-            {/* Voice Control Button */}
-            {voiceControls && (
-              <button
-                type="button"
-                onClick={voiceControls.isSupported ? voiceControls.toggleConversation : undefined}
-                className={`rounded-lg p-2 transition-colors ${
-                  !voiceControls.isSupported
-                    ? "text-theme-muted/40 cursor-not-allowed opacity-50"
-                    : voiceControls.isActive
-                      ? "bg-theme-red/20 text-theme-red hover:bg-theme-red/30 animate-pulse"
-                      : "text-theme-muted hover:bg-theme-blue/10 hover:text-theme-blue"
-                }`}
-                title={
-                  !voiceControls.isSupported
-                    ? "Voice not supported in this browser"
-                    : voiceControls.isActive
-                      ? "Voice Active - Click to Stop"
-                      : "Click to Start Voice Chat"
-                }
-                aria-label={
-                  !voiceControls.isSupported
-                    ? "Voice not supported in this browser"
-                    : voiceControls.isActive
-                      ? "Voice Active - Click to Stop"
-                      : "Click to Start Voice Chat"
-                }
-                disabled={disabled || !voiceControls.isSupported}>
-                {voiceControls.isActive ? <MicOff size={18} /> : <Mic size={18} />}
-              </button>
-            )}
-          </div>
-
-          <div className="ml-auto flex min-w-0 items-center gap-2">
+          <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
             {modelSelector}
             {onStop ? (
               <button

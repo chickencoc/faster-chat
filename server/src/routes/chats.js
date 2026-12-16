@@ -23,6 +23,11 @@ import { createWebSearchTool } from "../lib/tools/webSearch.js";
 import { createFetchUrlTool } from "../lib/tools/fetchUrl.js";
 import { decryptApiKey } from "../lib/encryption.js";
 import { getModelInstance } from "../lib/providerFactory.js";
+import {
+  getIssueSuggestions,
+  getPersonalSuggestion,
+  timeUntilIssueRefresh,
+} from "../lib/chatSuggestions.js";
 import { createOpenAIToolUsageTracker } from "../lib/openAIToolUsage.js";
 import {
   createOpenAIDebug,
@@ -30,7 +35,7 @@ import {
   openAIUsageFields,
   traceOpenAIStream,
 } from "../lib/openAIDebug.js";
-import { createGeneratedFileTransform } from "../lib/generatedFiles.js";
+import { createGeneratedFileTransform, resolvePreviousFile } from "../lib/generatedFiles.js";
 import { createGeneratedImageTransform } from "../lib/generatedImages.js";
 import {
   createAnswerTextDetector,
@@ -96,9 +101,12 @@ async function updateChatAfterMessage(chatId, validated) {
     const isFirstMessage = dbUtils.getMessageCountByChat(chatId) === 1;
     if (isFirstMessage) {
       let title = truncateToTitle(validated.content); // always computed
-      if (validated.model) {
+      const titleModel =
+        dbUtils.getDefaultTextModelWithProvider() ||
+        (validated.model && dbUtils.getEnabledModelWithProvider(validated.model));
+      if (titleModel && validated.content.trim()) {
         try {
-          const aiTitle = await generateChatTitle(validated.content, validated.model, chatId);
+          const aiTitle = await generateChatTitle(validated.content, titleModel, chatId);
           if (aiTitle && aiTitle.trim()) {
             title = aiTitle;
           }
@@ -247,6 +255,20 @@ async function loadChat(c, next) {
   c.set("chat", chat);
   await next();
 }
+
+chatsRouter.get("/suggestions/issues", async (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json({ topics: await getIssueSuggestions(), refreshInMs: timeUntilIssueRefresh() });
+});
+
+chatsRouter.post(
+  "/suggestions/personal",
+  createRateLimiter(ENDPOINT_RATE_LIMITS.COMPLETION),
+  async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ suggestion: await getPersonalSuggestion(c.get("user").id) });
+  }
+);
 
 chatsRouter.use("/:chatId", loadChat);
 chatsRouter.use("/:chatId/*", loadChat);
@@ -477,14 +499,12 @@ const CompletionRequestSchema = z
     message: "A saved turn or message history is required",
   });
 
-async function generateChatTitle(userMessage, modelId, chatId) {
-  const modelRecord = dbUtils.getEnabledModelWithProvider(modelId);
-  const isOpenAI = modelRecord?.provider_name === "openai";
+async function generateChatTitle(userMessage, modelRecord, chatId) {
+  const isOpenAI = modelRecord.provider_name === "openai";
   const debug = isOpenAI
-    ? createOpenAIDebug({ operation: "chat_title", chatId, model: modelId })
+    ? createOpenAIDebug({ operation: "chat_title", chatId, model: modelRecord.model_id })
     : undefined;
   try {
-    if (!modelRecord) throw new Error(`Model ${modelId} is disabled or not registered`);
     const model = getModelInstance(modelRecord, decryptApiKey, debug);
 
     const result = await streamText({
@@ -622,10 +642,22 @@ chatsRouter.post(
       const memoryModel = memoryEnabledForRequest ? wrapModelWithMemory(model, dbUtils) : model;
       const systemPrompt = getSystemPrompt(validated.systemPromptId);
 
+      const lastUserMsg = history.findLast((m) => m.role === "user");
+      const previousFile = resolvePreviousFile(
+        chatId,
+        user.id,
+        lastUserMsg?.content,
+        replacedMessageId
+      );
+      if (previousFile?.error) {
+        return c.json({ error: previousFile.error }, HTTP_STATUS.BAD_REQUEST);
+      }
+      if (previousFile && !lastUserMsg.fileIds?.includes(previousFile.id)) {
+        lastUserMsg.fileIds = [...(lastUserMsg.fileIds ?? []), previousFile.id];
+      }
+
       const allFileIds = [
-        ...new Set(
-          history.filter((m) => m.role === "user").flatMap((m) => m.fileIds || [])
-        ),
+        ...new Set(history.filter((m) => m.role === "user").flatMap((m) => m.fileIds || [])),
       ];
 
       const allFiles = allFileIds.length ? dbUtils.getFilesByIdsForUser(allFileIds, user.id) : [];
@@ -667,7 +699,6 @@ chatsRouter.post(
 
       const generatedFileIds = [];
       let generatedFileDownloadFailed = false;
-      const lastUserMsg = history.findLast((m) => m.role === "user");
       let toolConfig = {};
       let toolUsageTracker;
       if (nativeOpenAI) {
@@ -900,9 +931,11 @@ chatsRouter.post(
           }
           if (part.type !== "finish") return undefined;
           return {
-            ...(!streamError && !abortSignal.aborted && part.finishReason !== "error" && {
-              stats: getCompletionStats(part.totalUsage, startedAt, ttftMs),
-            }),
+            ...(!streamError &&
+              !abortSignal.aborted &&
+              part.finishReason !== "error" && {
+                stats: getCompletionStats(part.totalUsage, startedAt, ttftMs),
+              }),
             ...(generatedFileIds.length && { fileIds: generatedFileIds }),
             ...(generatedFileDownloadFailed && { generatedFileDownloadFailed }),
             usage: {

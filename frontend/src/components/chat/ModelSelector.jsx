@@ -6,7 +6,7 @@ import { ChevronDown } from "lucide-preact";
 import ProviderLogo from "@/components/ui/ProviderLogo";
 
 export const selectorButtonClass =
-  "text-theme-text flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors duration-150";
+  "text-theme-text flex items-center gap-1 rounded-xl border px-2 py-2 text-sm font-semibold transition-colors duration-150 sm:gap-2 sm:px-3";
 export const selectorPanelClass =
   "bg-theme-surface border-theme-surface-strong absolute right-0 bottom-full z-50 mb-2 overflow-hidden rounded-xl border shadow-lg";
 
@@ -75,7 +75,7 @@ const ModelSelector = ({ type = "text", currentModel, onModelChange }) => {
     <Menu as="div" className="relative min-w-0">
       <MenuButton
         aria-label="Select model"
-        className={`${variant.buttonClass} ${selectorButtonClass} max-w-[min(16rem,35vw)]`}>
+        className={`${variant.buttonClass} ${selectorButtonClass} max-w-[min(16rem,35vw,100%)]`}>
         <span className="flex min-w-0 items-center gap-2">
           <ProviderLogo
             providerId={currentProviderId}

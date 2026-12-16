@@ -3,16 +3,22 @@
     @apply bg-theme-canvas text-theme-text focus-visible:outline-theme-primary flex size-10 cursor-pointer items-center justify-center rounded-md border-0 shadow-sm transition-shadow duration-150 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2;
   }
 
-  .user-message-text .markdown-code-block {
+  :root:not(.dark) .user-message-text .markdown-code-block {
     color-scheme: light;
-    --theme-surface: var(--color-slate-50);
-    --theme-border: var(--color-slate-200);
-    --theme-text-muted: var(--color-slate-600);
+    --theme-surface: color-mix(in srgb, var(--color-theme-primary) 6%, white);
+    --theme-border: color-mix(in srgb, var(--color-theme-primary) 28%, white);
+    --theme-text-muted: color-mix(in srgb, var(--color-theme-primary) 15%, #454545);
     --color-theme-surface: var(--theme-surface);
-    --color-theme-surface-strong: var(--color-slate-100);
-    --color-theme-text: var(--color-slate-900);
+    --color-theme-surface-strong: color-mix(in srgb, var(--color-theme-primary) 14%, white);
+    --color-theme-text: color-mix(in srgb, var(--color-theme-primary) 15%, #171717);
     --color-theme-text-muted: var(--theme-text-muted);
     color: var(--color-theme-text);
+  }
+
+  .dark .user-message-text .markdown-code-block {
+    --theme-surface: color-mix(in srgb, var(--theme-canvas) 92%, white);
+    --color-theme-surface: var(--theme-surface);
+    --color-theme-surface-strong: color-mix(in srgb, var(--theme-canvas) 87%, white);
   }
 
   .citation-label {

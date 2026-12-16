@@ -37,6 +37,24 @@ describe("file routes", () => {
     }
   });
 
+  it("only allows the signed-in, sandboxed HTML viewer to be framed", async () => {
+    const path = "/api/files/preview/html";
+    expect((await makeRequest(app, "GET", path)).status).toBe(401);
+    const res = await makeRequest(app, "GET", path, { cookie: adminCookie });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Frame-Options")).toBe("SAMEORIGIN");
+    const csp = res.headers.get("Content-Security-Policy");
+    expect(csp).toContain("sandbox allow-scripts;");
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(csp).toContain("script-src 'unsafe-inline' https:");
+    expect(csp).toContain("img-src https:");
+    expect(csp).not.toContain("allow-same-origin");
+    const regular = await makeRequest(app, "GET", "/api/files", { cookie: adminCookie });
+    expect(regular.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(regular.headers.get("Content-Security-Policy")).toContain("script-src 'self';");
+  });
+
   describe("GET /api/files/:id/content", () => {
     let htmlFileId, svgFileId, jsFileId, pngFileId, jpgFileId, pdfFileId, xmlFileId;
 
@@ -292,6 +310,28 @@ describe("file routes", () => {
       expect([403, 404]).toContain(res.status);
       expect(dbUtils.getFileById(fileId)).toBeTruthy();
       expect(await Bun.file(filePath).exists()).toBe(true);
+    });
+
+    it("preserves the file and chat attachment when removal from disk fails", async () => {
+      const fileId = "delete-failure";
+      const { dbUtils, filePath } = await createFileFixture(fileId, adminUserId);
+      dbUtils.createChat("file-chat", adminUserId);
+      dbUtils.createMessage("reply", "file-chat", adminUserId, "assistant", "Done", null, [fileId]);
+      await rm(filePath);
+      await mkdir(filePath);
+      const remove = () =>
+        makeRequest(app, "DELETE", `/api/files/${fileId}`, { cookie: adminCookie });
+      const countLinks = () =>
+        db.query("SELECT count(*) AS n FROM message_files WHERE file_id = ?").get(fileId).n;
+      expect((await remove()).status).toBe(500);
+      expect(dbUtils.getFileById(fileId)).toBeTruthy();
+      expect(countLinks()).toBe(1);
+      await rm(filePath, { recursive: true });
+      await writeFile(filePath, "delete test");
+      expect((await remove()).status).toBe(200);
+      expect(await Bun.file(filePath).exists()).toBe(false);
+      expect(countLinks()).toBe(0);
+      expect(dbUtils.getLatestMessage("file-chat", adminUserId).id).toBe("reply");
     });
   });
 

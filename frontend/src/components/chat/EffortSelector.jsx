@@ -14,7 +14,7 @@ export default function EffortSelector({ imageMode, value, options, onChange, di
         aria-label={`${label}: ${labels[value] ?? "Default"}`}
         title={label}
         disabled={disabled}
-        className={`${variant.buttonClass} ${selectorButtonClass} disabled:opacity-50`}>
+        className={`${variant.buttonClass} ${selectorButtonClass} max-w-full disabled:opacity-50`}>
         <span className="truncate">{labels[value] ?? "Default"}</span>
         <ChevronDown className="ui-open:rotate-180 h-4 w-4 shrink-0 transition-transform duration-200" />
       </MenuButton>

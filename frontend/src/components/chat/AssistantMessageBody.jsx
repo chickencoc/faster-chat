@@ -1,7 +1,9 @@
 import { useQueries } from "@tanstack/react-query";
 import { Download, Files } from "lucide-preact";
 import { MarkdownContent } from "@/components/markdown/MarkdownRenderer";
-import { AttachmentContent, fileContentUrl, messageFileQuery } from "./MessageAttachment";
+import { PreviewButton } from "@/components/files/FilePreview";
+import { fileContentUrl } from "@/lib/filePreview";
+import { AttachmentContent, messageFileQuery } from "./MessageAttachment";
 import CitationLink from "./CitationLink";
 
 export default function AssistantMessageBody({ content, fileIds }) {
@@ -15,7 +17,7 @@ export default function AssistantMessageBody({ content, fileIds }) {
       file &&
       (file.meta?.type === "generated-document" || !file.mimeType?.startsWith("image/"))
     ) {
-      downloads.push({ filename: file.filename, href: fileContentUrl(id) });
+      downloads.push({ ...file, id, href: fileContentUrl(id) });
     } else {
       previews.push(<AttachmentContent key={id} fileId={id} query={query} />);
     }
@@ -33,15 +35,17 @@ export default function AssistantMessageBody({ content, fileIds }) {
             <Files size={12} /> Files
           </div>
           <div className="flex flex-wrap gap-2">
-            {downloads.map(({ filename, href }) => (
-              <CitationLink
-                key={href}
-                href={href}
-                download={filename}
-                label={filename}
-                aria-label={`Download ${filename}`}>
-                <Download size={14} className="shrink-0" />
-              </CitationLink>
+            {downloads.map((file) => (
+              <div key={file.id} className="inline-flex max-w-full min-w-0 items-center gap-0.5">
+                <CitationLink
+                  href={file.href}
+                  download={file.filename}
+                  label={file.filename}
+                  aria-label={`Download ${file.filename}`}>
+                  <Download size={14} className="shrink-0" />
+                </CitationLink>
+                <PreviewButton file={file} />
+              </div>
             ))}
           </div>
         </section>

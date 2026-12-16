@@ -306,6 +306,57 @@ export function createChatUtils({ db }) {
       return result.count;
     },
 
+    getLatestQuestion(userId) {
+      return db
+        .query(
+          `
+        SELECT m.id, m.created_at, m.content FROM messages m
+        JOIN chats c ON c.id = m.chat_id AND c.user_id = m.user_id
+        WHERE m.user_id = ? AND m.role = 'user'
+          AND c.deleted_at IS NULL AND c.archived_at IS NULL
+        ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
+      `
+        )
+        .get(userId);
+    },
+
+    getPersonalSuggestion(userId, since, latestMessageId) {
+      return db
+        .query(
+          `
+        SELECT s.question, s.prompt FROM user_chat_suggestions s
+        JOIN messages m ON m.id = s.message_id AND m.created_at = s.message_created_at
+        JOIN chats c ON c.id = m.chat_id AND c.user_id = s.user_id
+        WHERE s.user_id = ? AND s.generated_at > ?
+          AND (s.question <> '' OR s.message_id = ?)
+          AND c.deleted_at IS NULL AND c.archived_at IS NULL
+      `
+        )
+        .get(userId, since, latestMessageId);
+    },
+
+    savePersonalSuggestion(userId, message, suggestion) {
+      return db
+        .query(
+          `
+        INSERT OR REPLACE INTO user_chat_suggestions
+          (user_id, message_id, message_created_at, question, prompt, generated_at)
+        SELECT m.user_id, m.id, m.created_at, ?, ?, ? FROM messages m
+        JOIN chats c ON c.id = m.chat_id AND c.user_id = m.user_id
+        WHERE m.id = ? AND m.user_id = ? AND m.created_at = ?
+          AND c.deleted_at IS NULL AND c.archived_at IS NULL
+      `
+        )
+        .run(
+          suggestion?.question ?? "",
+          suggestion?.prompt ?? "",
+          Date.now(),
+          message.id,
+          userId,
+          message.created_at
+        ).changes;
+    },
+
     getLatestMessage(chatId, userId) {
       return db
         .prepare(

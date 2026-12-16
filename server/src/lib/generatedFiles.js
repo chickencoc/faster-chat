@@ -16,6 +16,39 @@ const MAX_FILES_PER_RESPONSE = 10;
 const FILE_ID_PATTERN = /^cfile_[a-z0-9_-]+$/i;
 const CONTAINER_ID_PATTERN = /^cntr_[a-z0-9_-]+$/i;
 
+const PREVIOUS_FILE =
+  /(?:이전|직전|아까|방금|앞서|전에|지난번|마지막|위에)(?:에|서|에서)?\s*(?:(?:생성|작성|제작|만들|만든)[가-힣 ]{0,10})?(?:[a-z0-9]+\s*)?(?:파일|문서|이미지|그림)|(?:previous|last|earlier|previously)\s+(?:generated\s+)?(?:file|document|image)\b/i;
+const FILE_NAME = /[^\s./\\]\.[a-z][a-z0-9]{0,12}(?![a-z0-9])/i;
+
+export function resolvePreviousFile(chatId, userId, text, replacedMessageId) {
+  if (!chatId || !text) {
+    return null;
+  }
+  const prompt = text.normalize();
+  const requested = PREVIOUS_FILE.test(prompt);
+  const named = FILE_NAME.test(prompt);
+  if (!requested && !named) {
+    return null;
+  }
+  const files = dbUtils.getLatestGeneratedReplyFiles(chatId, userId, replacedMessageId);
+  if (named) {
+    const match = files.find(({ filename }) => {
+      const name = RegExp.escape(filename.normalize());
+      return new RegExp("(?:^|[^\\p{L}\\p{N}_-])" + name + "(?![a-z0-9_-]|\\.[a-z0-9])", "iu").test(
+        prompt
+      );
+    });
+    if (match) {
+      return match;
+    }
+  } else if (files.length) {
+    return files[0];
+  }
+  return requested
+    ? { error: "No matching file was found in this chat's latest file response." }
+    : null;
+}
+
 async function readFileBytes(response) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();

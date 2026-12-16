@@ -1,6 +1,6 @@
-import { describe, test, expect, beforeAll, beforeEach, mock } from "bun:test";
+import { describe, test, expect, beforeAll, beforeEach, afterEach, mock } from "bun:test";
 import { getSystemPrompt, MESSAGE_CONSTANTS } from "@faster-chat/shared";
-import { readFile } from "fs/promises";
+import { readFile, rm } from "fs/promises";
 import path from "path";
 
 // Capture streamText calls before any module that imports `ai` is loaded.
@@ -42,11 +42,13 @@ mock.module("../lib/providerFactory.js", () => ({
   providerSupportsImages: (providerName) => PROVIDER_IMAGE_CAPABLE.has(providerName),
 }));
 
-const { createTestApp, resetDatabase, seedAdminUser, makeRequest } = await import("./helpers.js");
+const { createTestApp, resetDatabase, seedAdminUser, seedMemberUser, makeRequest } =
+  await import("./helpers.js");
 const { dbUtils } = await import("../lib/db.js");
 const { encryptApiKey } = await import("../lib/encryption.js");
 const { writeFile, mkdir } = await import("fs/promises");
 const { FILE_CONFIG } = await import("../lib/fileUtils.js");
+const { resolvePreviousFile } = await import("../lib/generatedFiles.js");
 
 const PNG_BYTES = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=",
@@ -861,5 +863,123 @@ describe("chat completion - Phase 4 PDF preflight", () => {
       expect(body.details[0].filename).toBe("legacy.doc");
       expect(body.details[0].reason).toContain("not supported");
     });
+  });
+});
+
+describe("chat completion - referencing a previous output", () => {
+  let app, user, cookie;
+  const chatId = "ref-chat";
+  const files = [];
+
+  async function createFile(filename, contents, source = chatId, type = "generated-document") {
+    const id = crypto.randomUUID();
+    const diskPath = path.join(FILE_CONFIG.UPLOAD_DIR, id);
+    await writeFile(diskPath, contents);
+    files.push(diskPath);
+    dbUtils.createFile(
+      id,
+      user.id,
+      filename,
+      id,
+      "server/data/uploads/" + id,
+      "text/plain",
+      contents.length,
+      null,
+      { type, chatId: source }
+    );
+    return id;
+  }
+
+  beforeEach(async () => {
+    resetDatabase();
+    app = createTestApp();
+    ({ user, cookie } = await seedAdminUser(app));
+    await mkdir(FILE_CONFIG.UPLOAD_DIR, { recursive: true });
+    const { encryptedKey, iv, authTag } = encryptApiKey("sk-fixture");
+    const provider = dbUtils.createProvider(
+      "openai",
+      "OpenAI",
+      "official",
+      null,
+      encryptedKey,
+      iv,
+      authTag
+    );
+    dbUtils.createModel(provider, "gpt-6.1-sol", "Sol", true, "text");
+    dbUtils.createChat(chatId, user.id);
+    dbUtils.createChat("other", user.id);
+    const old = await createFile("old.md", "Earlier reply data");
+    const first = await createFile("정리 (1).html", "<h1>First attachment</h1>");
+    const latest = await createFile("stock.csv", "New data,12");
+    const upload = await createFile("mine.txt", "Regular upload", chatId, "upload");
+    const unrelated = await createFile("other.csv", "Other room data", "other");
+    const reply = (id, room, ids) =>
+      dbUtils.createMessage(id, room, user.id, "assistant", "Done", null, ids);
+    reply("older", chatId, [old]);
+    reply("generated", chatId, [latest, first]);
+    reply("manual", chatId, [upload]);
+    reply("unrelated", "other", [unrelated]);
+    for (let i = 0; i < 66; i++) {
+      reply("plain-" + i, chatId, []);
+    }
+    streamTextCalls.length = 0;
+  });
+
+  afterEach(async () => {
+    for (const file of files.splice(0)) {
+      await rm(file, { force: true });
+    }
+  });
+
+  async function ask(content) {
+    const saved = dbUtils.createMessage(crypto.randomUUID(), chatId, user.id, "user", content);
+    const response = await makeRequest(app, "POST", `/api/chats/${chatId}/completion`, {
+      cookie,
+      body: {
+        model: "gpt-6.1-sol",
+        memoryEnabled: false,
+        replyTo: { id: saved.id, createdAt: saved.created_at },
+      },
+    });
+    await response.text();
+    expect(response.status).toBe(200);
+    return JSON.stringify(streamTextCalls.at(-1).messages);
+  }
+
+  test("sends only the newest file from the most recent output, even beyond model history", async () => {
+    const input = await ask("이전에 생성했던 파일을 확인해줘.");
+    expect(input).toContain("New data,12");
+    expect(input).not.toMatch(/Earlier reply data|First attachment|Regular upload|Other room data/);
+    expect(dbUtils.getFilesByUserId(user.id)).toHaveLength(5);
+    const ordinary = await ask("이번에는 다른 질문이야.");
+    expect(ordinary).not.toContain("New data,12");
+  });
+
+  test("a normalized filename selects exactly one attachment from that answer", async () => {
+    const input = await ask("이전에 생성했던 파일 중 `정리 (1).HTML`을 검토해줘.".normalize("NFD"));
+    expect(input).toContain("<h1>First attachment</h1>");
+    expect(input).not.toContain("New data,12");
+    expect(resolvePreviousFile(chatId, user.id, "stock.csv를 열어줘").filename).toBe("stock.csv");
+    expect(resolvePreviousFile(chatId, user.id, "otherstock.csv를 생성해줘")).toBeNull();
+  });
+
+  test("does not substitute older, uploaded, deleted or cross-user outputs", async () => {
+    const other = await seedMemberUser(app, cookie);
+    const select = (text) => resolvePreviousFile(chatId, user.id, text);
+    for (const name of ["old.md", "other.csv", "mine.txt"]) {
+      expect(select("이전에 생성했던 파일 " + name + "을 열어줘")).toHaveProperty("error");
+    }
+    expect(resolvePreviousFile(chatId, other.user.id, "이전에 생성했던 파일")).toHaveProperty(
+      "error"
+    );
+    expect(resolvePreviousFile(chatId, user.id, "이전에 생성했던 파일", "generated").filename).toBe(
+      "old.md"
+    );
+    for (const file of dbUtils.getLatestGeneratedReplyFiles(chatId, user.id)) {
+      const del = await makeRequest(app, "DELETE", "/api/files/" + file.id, { cookie });
+      expect(del.status).toBe(200);
+    }
+    expect(select("이전에 생성했던 파일")).toHaveProperty("error");
+    expect(select("stock.csv를 확인해줘")).toBeNull();
   });
 });

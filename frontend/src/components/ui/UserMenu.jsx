@@ -1,7 +1,7 @@
 import { useAuthState } from "@/state/useAuthState";
 import { Menu, MenuButton, MenuItems, MenuItem } from "@headlessui/react";
 import { useNavigate } from "@tanstack/react-router";
-import { Download, Images, LogOut, Settings, Shield, User } from "lucide-preact";
+import { Download, FolderOpen, LogOut, Settings, Shield, User } from "lucide-preact";
 
 export const UserMenu = () => {
   const { user, logout, isLoading } = useAuthState();
@@ -21,9 +21,7 @@ export const UserMenu = () => {
 
   return (
     <Menu as="div" className="relative">
-      <MenuButton
-        className="chat-header-action"
-        aria-label="User Menu">
+      <MenuButton className="chat-header-action" aria-label="User Menu">
         <User size={19} />
       </MenuButton>
 
@@ -64,8 +62,8 @@ export const UserMenu = () => {
             as="button"
             onClick={() => navigate({ to: "/gallery" })}
             className="text-theme-text-muted hover:text-theme-text data-[focus]:bg-theme-surface-strong/50 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors">
-            <Images size={16} />
-            <span>Image Gallery</span>
+            <FolderOpen size={16} />
+            <span>File Storage</span>
           </MenuItem>
           <MenuItem
             as="button"

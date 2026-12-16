@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import rehypeKatex from "rehype-katex";
 import { toast } from "sonner";
 import { Copy, Check, ExternalLink, Download, WrapText } from "lucide-preact";
+import { PreviewButton } from "@/components/files/FilePreview";
 import { highlightCode } from "@/lib/shiki";
 import { useThemeStore } from "@/state/useThemeStore";
 import { UI_CONSTANTS } from "@faster-chat/shared";
@@ -62,10 +63,14 @@ const CodeBlock = ({ inline, className, children, node }) => {
 
   const lang = className?.match(/language-(\w+)/)?.[1] ?? "";
   const code = String(children).trim();
+  const isHtml =
+    /^html?$/i.test(lang) ||
+    (!lang && String(children).endsWith("\n") && /^<(?:!doctype\s+html|html)\b/i.test(code));
 
   // Detect inline code: explicit inline prop, no language class, or single-line without parent pre
   // react-markdown v9+ doesn't reliably pass inline prop, so we use heuristics
-  const isInline = inline || (!className && !code.includes("\n") && node?.tagName !== "pre");
+  const isInline =
+    inline || (!isHtml && !className && !code.includes("\n") && node?.tagName !== "pre");
 
   // Inline code - no highlighting needed
   if (isInline) {
@@ -127,13 +132,14 @@ const CodeBlock = ({ inline, className, children, node }) => {
   const fallbackLines = code.split("\n");
 
   return (
-    <div className="bg-theme-surface group relative my-4 overflow-hidden rounded-lg border border-white/[0.06]">
+    <div className="bg-theme-surface group relative my-4 flex max-h-[450px] flex-col overflow-hidden rounded-lg border border-white/[0.06]">
       {/* Header bar */}
-      <div className="bg-theme-surface-strong flex items-center justify-between border-b border-white/[0.06] px-3 py-1.5">
+      <div className="bg-theme-surface-strong flex shrink-0 items-center justify-between border-b border-white/[0.06] px-3 py-1.5">
         <span className="text-theme-text-muted font-mono text-[11px] tracking-wider uppercase">
           {lang || "plaintext"}
         </span>
         <div className="flex items-center gap-0.5">
+          {isHtml && <PreviewButton html={code} />}
           <ToolbarButton
             onClick={handleDownload}
             icon={Download}
@@ -159,12 +165,12 @@ const CodeBlock = ({ inline, className, children, node }) => {
       {/* Code content — [&_pre]:!bg-transparent strips Shiki's inline background */}
       {highlightedHtml ? (
         <div
-          className={`shiki-wrapper text-sm ${lineNumbersClass} [&_pre]:!rounded-none [&_pre]:!bg-transparent [&_pre]:p-4 ${wrapClasses}`}
+          className={`shiki-wrapper min-h-0 overflow-y-auto text-sm ${lineNumbersClass} [&_pre]:!rounded-none [&_pre]:!bg-transparent [&_pre]:p-4 ${wrapClasses}`}
           dangerouslySetInnerHTML={{ __html: highlightedHtml }}
         />
       ) : (
         <pre
-          className={`p-4 text-sm ${lineNumbersClass} ${wrap ? "break-words whitespace-pre-wrap" : "overflow-x-auto"}`}>
+          className={`min-h-0 overflow-y-auto p-4 text-sm ${lineNumbersClass} ${wrap ? "break-words whitespace-pre-wrap" : "overflow-x-auto"}`}>
           <code className="text-theme-text">
             {fallbackLines.map((line, i) => (
               <span key={i} className="line">

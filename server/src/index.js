@@ -8,8 +8,10 @@ config();
 
 import { createApp } from "./app.js";
 import { initializeModelsDevCache } from "./lib/modelsdev.js";
+import { startIssueSchedule } from "./lib/chatSuggestions.js";
 
 const app = createApp({ enableLogger: true });
+startIssueSchedule();
 
 // Serve static files in production
 if (process.env.NODE_ENV === "production") {

@@ -1,11 +1,11 @@
 import { createPortal } from "preact/compat";
 import { useEffect, useRef } from "preact/hooks";
-import { Download, ScanText, X } from "lucide-preact";
+import { Download, X } from "lucide-preact";
 
 const actionClass =
   "bg-theme-canvas/90 text-theme-text hover:bg-theme-surface-strong flex size-10 items-center justify-center rounded-md shadow-sm transition-colors";
 
-export default function ImagePreview({ url, filename, alt, onPrompt, onClose }) {
+export default function ImagePreview({ url, filename, alt, onClose }) {
   const dialogRef = useRef(null);
 
   useEffect(() => {
@@ -34,14 +34,6 @@ export default function ImagePreview({ url, filename, alt, onPrompt, onClose }) 
         />
       </div>
       <div className="absolute top-4 right-4 flex gap-2">
-        <button
-          type="button"
-          onClick={onPrompt}
-          className={actionClass}
-          aria-label="Generate image prompt"
-          title="Generate image prompt">
-          <ScanText size={19} />
-        </button>
         <a
           href={url}
           download={filename}

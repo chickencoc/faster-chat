@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { useAuthState } from "@/state/useAuthState";
 import { authClient } from "@/lib/authClient";
+import ChatBackdrop from "./ChatBackdrop";
 
 const AuthPage = ({ inviteToken }) => {
   const { data: setup } = useQuery({
@@ -59,7 +60,8 @@ const AuthPage = ({ inviteToken }) => {
 
   return (
     <div className="bg-theme-canvas flex min-h-screen items-center justify-center px-4">
-      <div className="w-full max-w-md">
+      <ChatBackdrop />
+      <div className="relative w-full max-w-md">
         <div className="border-theme-surface bg-theme-canvas-alt rounded-xl border p-8 shadow-lg">
           <h1 className="text-theme-text mb-6 text-center text-2xl font-bold">
             {showRegister ? "Create Account" : "Sign In"}

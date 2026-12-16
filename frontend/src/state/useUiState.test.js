@@ -48,7 +48,6 @@ describe("useUiState", () => {
     store.setState({ imageEnhance: true, enhanceModelId: "gpt-4o" });
     store.getState().toggleInspirationFavorite("ip-001");
     store.getState().setPendingPrompt("should not persist");
-    store.getState().setPendingReference({ id: "ref-1" });
 
     const persisted = store.persist.getOptions().partialize(store.getState());
 
@@ -58,7 +57,6 @@ describe("useUiState", () => {
       inspirationFavorites: ["ip-001"],
     });
     expect(persisted).not.toHaveProperty("pendingPrompt");
-    expect(persisted).not.toHaveProperty("pendingReference");
     expect(persisted).not.toHaveProperty("imageMode");
   });
 });

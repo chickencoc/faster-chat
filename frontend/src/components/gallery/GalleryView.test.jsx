@@ -19,21 +19,10 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => (options) => capturedNavigate(options),
 }));
 
-let mockSetPendingReference = null;
-let mockSetPendingPrompt = null;
-let mockSetImageMode = null;
-vi.mock("@/state/useUiState", () => ({
-  useUiState: (selector) =>
-    selector({
-      setPendingReference: (file) => mockSetPendingReference(file),
-      setPendingPrompt: (text) => mockSetPendingPrompt(text),
-      setImageMode: (enabled) => mockSetImageMode(enabled),
-    }),
-}));
-
 const galleryImages = [
   {
     id: "img-1",
+    isGenerated: true,
     filename: "gen_1.png",
     mimeType: "image/png",
     createdAt: 3000,
@@ -49,6 +38,7 @@ const galleryImages = [
   },
   {
     id: "img-2",
+    isGenerated: true,
     filename: "gen_2.png",
     mimeType: "image/png",
     createdAt: 2000,
@@ -64,6 +54,7 @@ const galleryImages = [
   },
   {
     id: "img-3",
+    isGenerated: true,
     filename: "gen_3.png",
     mimeType: "image/webp",
     createdAt: 1000,
@@ -90,12 +81,9 @@ describe("GalleryView", () => {
   beforeEach(() => {
     fetchMock.mockReset();
     capturedNavigate = null;
-    mockSetPendingReference = vi.fn();
-    mockSetPendingPrompt = vi.fn();
-    mockSetImageMode = vi.fn();
     fetchMock.mockImplementation(async (endpoint) => {
-      if (endpoint === "/api/images/gallery") {
-        return { images: galleryImages };
+      if (endpoint === "/api/files") {
+        return { files: galleryImages };
       }
       throw new Error(`Unexpected endpoint: ${endpoint}`);
     });
@@ -107,7 +95,7 @@ describe("GalleryView", () => {
     expect(await screen.findByText("a red cube on a table")).toBeTruthy();
     expect(await screen.findByText("a blue sphere in space")).toBeTruthy();
     expect(screen.getByText("a green forest at dawn")).toBeTruthy();
-    expect(screen.getAllByRole("img")).toHaveLength(3);
+    expect(screen.getAllByRole("img", { name: "AI generated" })).toHaveLength(3);
     expect(screen.getAllByText("FLUX")).toHaveLength(2);
     expect(screen.getByText("SDXL")).toBeTruthy();
   });
@@ -116,7 +104,9 @@ describe("GalleryView", () => {
     renderWithClient(<GalleryView />);
     await screen.findByText("a red cube on a table");
 
-    fireEvent.change(screen.getByLabelText("Search prompts"), { target: { value: "sphere" } });
+    fireEvent.input(screen.getByLabelText("Search files or prompts"), {
+      target: { value: "sphere" },
+    });
 
     expect(await screen.findByText("a blue sphere in space")).toBeTruthy();
     expect(await waitFor(() => screen.queryByText("a red cube on a table"))).toBeNull();
@@ -137,8 +127,8 @@ describe("GalleryView", () => {
   test("clicking the star toggles favorite optimistically and posts the change", async () => {
     let resolveFavorite;
     fetchMock.mockImplementation(async (endpoint, options) => {
-      if (endpoint === "/api/images/gallery") {
-        return { images: galleryImages };
+      if (endpoint === "/api/files") {
+        return { files: galleryImages };
       }
       if (endpoint === "/api/images/gallery/img-1/favorite" && options?.method === "POST") {
         return new Promise((resolve) => {
@@ -172,67 +162,65 @@ describe("GalleryView", () => {
     );
   });
 
-  test("use as reference sets the pending reference and navigates to a chat", async () => {
+  test("filters files and images, searches filenames and keeps downloads and source chat", async () => {
+    const doc = {
+      id: "web-1",
+      filename: "보고서.HTML",
+      mimeType: "text/html",
+      size: 120,
+      createdAt: 1500,
+      chatId: "room",
+    };
+    fetchMock.mockResolvedValue({ files: [...galleryImages, doc] });
     capturedNavigate = vi.fn();
     renderWithClient(<GalleryView />);
-    const card = await screen
-      .findByText("a red cube on a table")
-      .then((el) => el.closest(".group"));
-
-    fireEvent.click(within(card).getByRole("button", { name: "Use as reference" }));
-
-    expect(mockSetPendingReference).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "img-1", filename: "gen_1.png", mimeType: "image/png" })
+    expect(await screen.findByText("보고서.HTML")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "File Storage" })).toBeTruthy();
+    expect(screen.getAllByRole("article")).toHaveLength(4);
+    expect(screen.getByRole("img", { name: "Uploaded" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /Copy prompt|Use as reference|Reverse prompt/ })
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "File" }));
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+      "/api/files/web-1/content"
     );
-    expect(capturedNavigate).toHaveBeenCalledWith({ to: "/" });
+    fireEvent.click(screen.getByRole("button", { name: "Open source chat" }));
+    expect(capturedNavigate).toHaveBeenCalledWith({
+      to: "/chat/$chatId",
+      params: { chatId: "room" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Image" }));
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+    expect(screen.queryByText(doc.filename)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "ALL" }));
+    fireEvent.input(screen.getByRole("searchbox"), { target: { value: "보고서" } });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText(doc.filename)).toBeTruthy();
   });
 
-  test("reverse prompt opens the modal and inserts the result into a chat composer", async () => {
-    capturedNavigate = vi.fn();
-    let resolveReversePrompt;
-    fetchMock.mockImplementation(async (endpoint) => {
-      if (endpoint === "/api/images/gallery") {
-        return { images: galleryImages };
-      }
-      if (endpoint === "/api/models?type=text") {
-        return {
-          models: [
-            { model_id: "gpt-4o", display_name: "GPT-4o", metadata: { supports_vision: true } },
-          ],
-        };
-      }
-      if (endpoint === "/api/images/reverse-prompt") {
-        return new Promise((resolve) => {
-          resolveReversePrompt = () => resolve({ prompt: "a red cube, studio light" });
-        });
-      }
-      throw new Error(`Unexpected endpoint: ${endpoint}`);
-    });
-
+  test("confirms deletion, keeps the file after a failed delete and removes it on success", async () => {
     renderWithClient(<GalleryView />);
-    const card = await screen
-      .findByText("a red cube on a table")
-      .then((el) => el.closest(".group"));
-
-    fireEvent.click(within(card).getByRole("button", { name: "Reverse prompt" }));
-    expect(await screen.findByText("Analyzing image...")).toBeTruthy();
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/images/reverse-prompt", expect.anything())
-    );
-
-    resolveReversePrompt();
-    fireEvent.click(await screen.findByRole("button", { name: "Insert into composer" }));
-
-    expect(mockSetPendingPrompt).toHaveBeenCalledWith("a red cube, studio light");
-    // Inserting a reverse-engineered prompt drops the user into image mode
-    expect(mockSetImageMode).toHaveBeenCalledWith(true);
-    expect(capturedNavigate).toHaveBeenCalledWith({ to: "/" });
+    const card = (await screen.findByText("gen_1.png")).closest("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Delete file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/files/img-1", { method: "DELETE" });
+    fireEvent.click(within(card).getByRole("button", { name: "Delete file" }));
+    fetchMock.mockRejectedValueOnce(new Error("file unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fetchMock.mockResolvedValueOnce({ message: "Deleted" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText("gen_1.png")).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith("/api/files/img-1", { method: "DELETE" });
+    expect(screen.getAllByRole("article")).toHaveLength(2);
   });
 
   test("a failed favorite toggle rolls back the optimistic update", async () => {
     fetchMock.mockImplementation(async (endpoint) => {
-      if (endpoint === "/api/images/gallery") {
-        return { images: galleryImages };
+      if (endpoint === "/api/files") {
+        return { files: galleryImages };
       }
       if (endpoint === "/api/images/gallery/img-3/favorite") {
         // Delay the failure so the optimistic flip renders before the rollback

@@ -2,6 +2,7 @@ import MessageItem from "./MessageItem";
 import { ImageIcon } from "lucide-preact";
 import { useRef } from "preact/hooks";
 import MessageSelection from "./MessageSelection";
+import NewChatSuggestions from "./NewChatSuggestions";
 
 const ImageGeneratingSkeleton = () => (
   <div className="flex gap-3">
@@ -29,12 +30,6 @@ const ImageGeneratingSkeleton = () => (
   </div>
 );
 
-const EmptyState = () => (
-  <div className="flex h-full items-center justify-center py-32">
-    <p className="text-theme-text-muted text-lg">Start a conversation</p>
-  </div>
-);
-
 const MessageList = ({
   chatId,
   messages,
@@ -50,7 +45,7 @@ const MessageList = ({
   const isEmpty = messages.length === 0 && !isLoading && !isGeneratingImage;
 
   if (isEmpty) {
-    return <EmptyState />;
+    return <NewChatSuggestions chatId={chatId} />;
   }
 
   return (

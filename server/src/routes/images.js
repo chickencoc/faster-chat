@@ -16,6 +16,7 @@ import { createRateLimiter } from "../middleware/rateLimiter.js";
 import { HTTP_STATUS } from "../lib/httpStatus.js";
 import { ENDPOINT_RATE_LIMITS } from "../lib/constants.js";
 import { ensureGeneratedDirectory, saveGeneratedImage } from "../lib/generatedImages.js";
+import { resolvePreviousFile } from "../lib/generatedFiles.js";
 import { generateImageForProvider } from "../lib/imageProviderFactory.js";
 import { estimateOpenAIImageCost } from "../lib/openAIToolUsage.js";
 import { createOpenAIDebug, openAIErrorFields, openAIUsageFields } from "../lib/openAIDebug.js";
@@ -83,7 +84,7 @@ imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN)
     chatId,
     modelId,
     numImages = IMAGE_GENERATION.DEFAULT_NUM_IMAGES,
-    referenceFileIds,
+    referenceFileIds: providedReferences,
     complexity,
   } = body;
 
@@ -138,6 +139,14 @@ imagesRouter.post("/generate", createRateLimiter(ENDPOINT_RATE_LIMITS.IMAGE_GEN)
   }
 
   let references = null;
+  const previousFile =
+    !providedReferences && typeof chatId === "string"
+      ? resolvePreviousFile(chatId, user.id, prompt)
+      : null;
+  if (previousFile?.error) {
+    return c.json({ error: previousFile.error }, HTTP_STATUS.BAD_REQUEST);
+  }
+  const referenceFileIds = providedReferences ?? (previousFile ? [previousFile.id] : null);
   if (referenceFileIds) {
     if (
       !Array.isArray(referenceFileIds) ||

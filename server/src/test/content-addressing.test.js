@@ -3,6 +3,7 @@ import path from "path";
 import { mkdir, rm, readdir } from "fs/promises";
 import { createTestApp, seedAdminUser, seedMemberUser, makeRequest } from "./helpers.js";
 import { FILE_CONFIG } from "../lib/fileUtils.js";
+import { ensureGeneratedDirectory, saveGeneratedImage } from "../lib/generatedImages.js";
 import { dbUtils } from "../lib/db.js";
 
 const PNG_BYTES = Buffer.from(
@@ -22,7 +23,7 @@ async function objectsOnDisk() {
 }
 
 describe("content-addressed file storage", () => {
-  let app, adminCookie, adminUserId, memberCookie;
+  let app, adminCookie, adminUserId, memberCookie, memberUserId;
 
   beforeAll(async () => {
     const { resetDatabase } = await import("./helpers.js");
@@ -33,6 +34,7 @@ describe("content-addressed file storage", () => {
     adminUserId = admin.user.id;
     const member = await seedMemberUser(app, adminCookie);
     memberCookie = member.cookie;
+    memberUserId = member.user.id;
     await rm(FILE_CONFIG.UPLOAD_DIR, { recursive: true, force: true });
     await mkdir(FILE_CONFIG.UPLOAD_DIR, { recursive: true });
   });
@@ -183,5 +185,34 @@ describe("content-addressed file storage", () => {
     expect(path.join(FILE_CONFIG.UPLOAD_DIR, row.stored_filename)).toBe(
       path.join(FILE_CONFIG.UPLOAD_DIR, `${row.hash.slice(0, 2)}/${row.hash}`)
     );
+  });
+
+  it("keeps an uploaded copy separate from the user's identical AI output", async () => {
+    await ensureGeneratedDirectory();
+    const generated = await saveGeneratedImage({
+      user: { id: memberUserId },
+      buffer: PNG_BYTES,
+      mimeType: "image/png",
+      prompt: "Test image",
+    });
+    const upload = await uploadFile(app, memberCookie, {
+      name: "copy.png",
+      type: "image/png",
+      content: PNG_BYTES,
+    });
+    const copy = await upload.json();
+    expect(copy.id).not.toBe(generated.id);
+    const list = await makeRequest(app, "GET", "/api/files", { cookie: memberCookie });
+    const { files } = await list.json();
+    expect(files.find((file) => file.id === generated.id).isGenerated).toBe(true);
+    expect(files.find((file) => file.id === copy.id).isGenerated).toBe(false);
+    const deletion = await makeRequest(app, "DELETE", `/api/files/${generated.id}`, {
+      cookie: memberCookie,
+    });
+    expect(deletion.status).toBe(200);
+    const kept = await makeRequest(app, "GET", `/api/files/${copy.id}/content`, {
+      cookie: memberCookie,
+    });
+    expect(Buffer.from(await kept.arrayBuffer())).toEqual(PNG_BYTES);
   });
 });

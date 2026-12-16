@@ -4,7 +4,7 @@ import { providersClient } from "@/lib/providersClient";
 import { useUiState } from "@/state/useUiState";
 import { CACHE_DURATIONS } from "@faster-chat/shared";
 
-// Resolves the chat model that runs both prompt tools: the user's explicit
+// Resolves the chat model that enhances prompts: the user's explicit
 // choice if it's vision-capable, else the preferred model when it supports
 // vision, else the first vision-capable text model.
 export function usePromptModel(activeModel) {
@@ -25,22 +25,7 @@ export function usePromptModel(activeModel) {
     visionModels[0]?.model_id ||
     null;
 
-  return { visionModels, modelId, modelsLoaded: data !== undefined };
-}
-
-// Cached reverse-prompt lookup keyed by file, length and model — toggling
-// between lengths re-serves previous results instead of re-paying tokens.
-export function useReversePrompt({ fileId, length, modelId }) {
-  return useQuery({
-    queryKey: ["reverse-prompt", fileId, length, modelId],
-    queryFn: () =>
-      apiFetch("/api/images/reverse-prompt", {
-        method: "POST",
-        body: JSON.stringify({ fileId, length, modelId }),
-      }),
-    enabled: !!modelId,
-    staleTime: CACHE_DURATIONS.IMAGE_MODELS,
-  });
+  return { visionModels, modelId };
 }
 
 export function useEnhancePrompt() {

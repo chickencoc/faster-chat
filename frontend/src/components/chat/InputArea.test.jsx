@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach } from "vitest";
+import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/preact";
 import { toast } from "sonner";
 import InputArea from "@/components/chat/InputArea";
@@ -6,6 +6,31 @@ import MessageSelection from "@/components/chat/MessageSelection";
 import { useChatQuote } from "@/state/useChatQuote";
 
 let mockUploadFiles = null;
+
+// Headless UI's CommonJS shim bypasses Vitest's React-to-Preact alias.
+const selectorShim = await vi.hoisted(async () => {
+  const { createRequire } = await import("node:module");
+  const headless = createRequire(import.meta.url).resolve("@headlessui/react");
+  return createRequire(headless).resolve("use-sync-external-store/with-selector");
+});
+vi.mock(selectorShim, async () => {
+  const { useSyncExternalStore } = await import("preact/compat");
+  return {
+    useSyncExternalStoreWithSelector: (subscribe, snapshot, _server, select) =>
+      select(useSyncExternalStore(subscribe, snapshot)),
+  };
+});
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
 
 // Mock useFileUploader
 vi.mock("@/hooks/useFileUploader", () => ({
@@ -22,8 +47,6 @@ vi.mock("sonner", () => ({
 
 let mockImageMode = false;
 let mockImageCount = 1;
-let mockPendingReference = null;
-let mockClearPendingReference = null;
 let mockImageEnhance = false;
 let mockToggleImageEnhance = null;
 let mockSetEnhanceModelId = null;
@@ -41,8 +64,6 @@ vi.mock("@/state/useUiState", () => ({
       setWebSearchEnabled: vi.fn(),
       imageCount: mockImageCount,
       setImageCount: vi.fn(),
-      pendingReference: mockPendingReference,
-      clearPendingReference: mockClearPendingReference,
       imageEnhance: mockImageEnhance,
       toggleImageEnhance: (v) => mockToggleImageEnhance(v),
       enhanceModelId: null,
@@ -140,8 +161,6 @@ describe("InputArea", () => {
     mockDragActive = false;
     mockImageMode = false;
     mockImageCount = 1;
-    mockPendingReference = null;
-    mockClearPendingReference = vi.fn();
     mockImageEnhance = false;
     mockToggleImageEnhance = vi.fn();
     mockSetEnhanceModelId = vi.fn();
@@ -358,13 +377,18 @@ describe("InputArea", () => {
     test("hides the attach control in image mode when the model cannot edit", () => {
       mockImageMode = true;
       render(<InputArea {...defaultProps} supportsImageToImage={false} />);
-      expect(screen.queryByLabelText("Add attachment")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Chat tools" }));
+      expect(screen.queryByRole("menuitem", { name: "Attach reference images" })).toBeNull();
     });
 
     test("shows the attach control in image mode when the model can edit", () => {
       mockImageMode = true;
       render(<InputArea {...defaultProps} supportsImageToImage={true} />);
-      expect(screen.getByLabelText("Add attachment")).toBeTruthy();
+      const filePicker = vi.spyOn(document.getElementById("chat-input-file-upload"), "click");
+      fireEvent.click(screen.getByRole("button", { name: "Chat tools" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Attach reference images" }));
+      expect(filePicker).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("menu")).toBeNull();
     });
 
     test("disables attach in image mode once three references are attached", () => {
@@ -621,7 +645,8 @@ describe("InputArea", () => {
     test("the lightbulb opens the inspiration panel in image mode only", () => {
       mockImageMode = true;
       render(<InputArea {...defaultProps} />);
-      const bulb = screen.getByRole("button", { name: "Inspiration library" });
+      fireEvent.click(screen.getByRole("button", { name: "Chat tools" }));
+      const bulb = screen.getByRole("menuitem", { name: "Inspiration library" });
 
       fireEvent.click(bulb);
       expect(document.querySelector('[data-testid="inspiration-panel"]')).toBeTruthy();
@@ -629,7 +654,8 @@ describe("InputArea", () => {
       cleanup();
       mockImageMode = false;
       render(<InputArea {...defaultProps} />);
-      expect(screen.queryByRole("button", { name: "Inspiration library" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Chat tools" }));
+      expect(screen.queryByRole("menuitem", { name: "Inspiration library" })).toBeNull();
     });
   });
 });

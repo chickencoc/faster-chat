@@ -16,6 +16,7 @@ import { migration as openAIModelUsage } from "./015_openai_model_usage.js";
 import { migration as openAIToolUsage } from "./016_openai_tool_usage.js";
 import { migration as openAIDailyUsage } from "./017_openai_daily_usage.js";
 import { migration as backfillWebSearchDates } from "./018_backfill_web_search_dates.js";
+import { migration as chatSuggestions } from "./019_chat_suggestions.js";
 
 export const migrations = [
   initialSchema,
@@ -36,4 +37,5 @@ export const migrations = [
   openAIToolUsage,
   openAIDailyUsage,
   backfillWebSearchDates,
+  chatSuggestions,
 ];

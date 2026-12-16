@@ -30,6 +30,14 @@ const chatsFetch = async (endpoint, options) =>
   toCamelCase(await apiFetch(`/api/chats${endpoint}`, options));
 
 export const chatsClient = {
+  getIssueSuggestions() {
+    return chatsFetch("/suggestions/issues");
+  },
+
+  getPersonalSuggestion() {
+    return chatsFetch("/suggestions/personal", { method: "POST" });
+  },
+
   async getChats() {
     const data = await chatsFetch("");
     return data.chats;

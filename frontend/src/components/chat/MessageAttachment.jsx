@@ -1,9 +1,9 @@
 import { useState } from "preact/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { Download, File, Sparkles } from "lucide-preact";
-import { API_BASE, apiFetch } from "@/lib/api";
-import { useUiState } from "@/state/useUiState";
-import PromptToolsModal from "@/components/imagegen/PromptToolsModal";
+import { apiFetch } from "@/lib/api";
+import { fileContentUrl, previewKind } from "@/lib/filePreview";
+import { PreviewButton } from "@/components/files/FilePreview";
 import ImagePreview from "./ImagePreview";
 
 export function messageFileQuery(fileId) {
@@ -15,18 +15,13 @@ export function messageFileQuery(fileId) {
   };
 }
 
-export function fileContentUrl(fileId) {
-  return `${API_BASE}/api/files/${encodeURIComponent(fileId)}/content`;
-}
-
 export default function MessageAttachment({ fileId }) {
   const query = useQuery(messageFileQuery(fileId));
   return <AttachmentContent fileId={fileId} query={query} />;
 }
 
 export function AttachmentContent({ fileId, query }) {
-  const [view, setView] = useState(null);
-  const setPendingPrompt = useUiState((state) => state.setPendingPrompt);
+  const [showPreview, setShowPreview] = useState(false);
   const { data: fileMetadata, isLoading, error } = query;
 
   if (isLoading) {
@@ -47,8 +42,7 @@ export function AttachmentContent({ fileId, query }) {
     );
   }
 
-  const isImage =
-    fileMetadata.meta?.type !== "generated-document" && fileMetadata.mimeType?.startsWith("image/");
+  const isImage = previewKind(fileMetadata) === "image";
   const isGenerated = fileMetadata.meta?.type === "generated";
   const url = fileContentUrl(fileId);
 
@@ -59,7 +53,7 @@ export function AttachmentContent({ fileId, query }) {
         <button
           type="button"
           aria-label={`Preview image: ${fileMetadata.filename}`}
-          onClick={() => setView("preview")}
+          onClick={() => setShowPreview(true)}
           className="group relative block max-w-full cursor-zoom-in rounded-lg">
           <img
             src={url}
@@ -74,20 +68,12 @@ export function AttachmentContent({ fileId, query }) {
             </span>
           )}
         </button>
-        {view === "preview" && (
+        {showPreview && (
           <ImagePreview
             url={url}
             filename={fileMetadata.filename}
             alt={fileMetadata.meta?.prompt || fileMetadata.filename}
-            onPrompt={() => setView("prompt")}
-            onClose={() => setView(null)}
-          />
-        )}
-        {view === "prompt" && (
-          <PromptToolsModal
-            fileId={fileId}
-            onInsert={setPendingPrompt}
-            onClose={() => setView(null)}
+            onClose={() => setShowPreview(false)}
           />
         )}
       </div>
@@ -95,16 +81,19 @@ export function AttachmentContent({ fileId, query }) {
   }
 
   return (
-    <a
-      href={url}
-      download={fileMetadata.filename}
-      target="_blank"
-      rel="noopener"
-      className="bg-theme-surface hover:bg-theme-surface-strong text-theme-text inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors">
-      <File size={16} />
-      <span className="max-w-[200px] truncate">{fileMetadata.filename}</span>
-      <span className="text-theme-text-muted text-xs">{fileMetadata.sizeFormatted}</span>
-      <Download size={14} />
-    </a>
+    <div className="inline-flex max-w-full min-w-0 items-center gap-1">
+      <a
+        href={url}
+        download={fileMetadata.filename}
+        target="_blank"
+        rel="noopener"
+        className="bg-theme-surface hover:bg-theme-surface-strong text-theme-text inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors">
+        <File size={16} />
+        <span className="max-w-[200px] truncate">{fileMetadata.filename}</span>
+        <span className="text-theme-text-muted text-xs">{fileMetadata.sizeFormatted}</span>
+        <Download size={14} />
+      </a>
+      <PreviewButton file={{ ...fileMetadata, id: fileId }} />
+    </div>
   );
 }
