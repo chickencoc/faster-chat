@@ -7,14 +7,6 @@ import { useUiState } from "@/state/useUiState";
 export default function NewChatSuggestions({ chatId }) {
   const userId = useAuthState((state) => state.user?.id);
   const isDraft = useUiState((state) => state.draftChat?.id === chatId);
-  const { data: personal, isFetchedAfterMount: personalReady } = useQuery({
-    queryKey: ["personalSuggestion", userId, chatId],
-    queryFn: chatsClient.getPersonalSuggestion,
-    enabled: isDraft && !!userId,
-    retry: false,
-    refetchOnWindowFocus: false,
-    staleTime: 0,
-  });
   const { data: issues, isFetchedAfterMount: issuesReady } = useQuery({
     queryKey: ["issueSuggestions"],
     queryFn: chatsClient.getIssueSuggestions,
@@ -22,7 +14,7 @@ export default function NewChatSuggestions({ chatId }) {
     refetchInterval: (query) => query.state.data?.refreshInMs ?? false,
     staleTime: 0,
   });
-  const topics = [personal?.suggestion, ...(issues?.topics ?? [])].filter(Boolean);
+  const topics = issues?.topics ?? [];
 
   function chooseTopic(prompt) {
     const ui = useUiState.getState();
@@ -35,7 +27,7 @@ export default function NewChatSuggestions({ chatId }) {
       <h2 className="text-theme-text text-center text-xl font-semibold tracking-tight sm:text-2xl">
         오늘은 무슨 이야기를 나눠볼까요?
       </h2>
-      {personalReady && issuesReady && topics.length > 0 && (
+      {issuesReady && topics.length === 3 && (
         <ul className="divide-theme-border motion-safe:animate-in motion-safe:fade-in mt-6 w-full divide-y duration-500 ease-out motion-safe:transform-gpu">
           {topics.map(({ question, prompt }) => (
             <li key={question}>

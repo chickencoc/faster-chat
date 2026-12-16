@@ -52,6 +52,24 @@ export function createFileUtils({ db }) {
       return parseFileMeta(stmt.get(fileId, userId));
     },
 
+    getSiteFile(siteId, userId) {
+      return parseFileMeta(
+        db
+          .query(
+            `
+        SELECT f.* FROM files f JOIN sites s ON s.file_id = f.id
+        WHERE s.id = ? AND f.user_id = ?`
+          )
+          .get(siteId, userId)
+      );
+    },
+
+    hasFilename(userId, filename) {
+      return !!db
+        .query("SELECT 1 FROM files WHERE user_id = ? AND filename = ? COLLATE NOCASE LIMIT 1")
+        .get(userId, filename);
+    },
+
     getFileByUserIdAndHash(userId, hash) {
       const stmt = db.prepare(
         `SELECT * FROM files WHERE user_id = ? AND hash = ?

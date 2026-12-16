@@ -19,7 +19,7 @@ const AuthPage = ({ inviteToken, site }) => {
   });
   const siteLogin = useMutation({
     mutationFn: () => authClient.login(username, password, site),
-    onSuccess: () => window.location.replace("/_/sites/" + encodeURIComponent(site)),
+    onSuccess: ({ sitePath }) => window.location.replace(sitePath),
   });
 
   const needsSetup = setup?.needsSetup === true;

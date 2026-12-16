@@ -1,4 +1,19 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
+
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+export function newSiteKey(db) {
+  const exists = db.query("SELECT 1 FROM sites WHERE site_key = ?");
+  let key;
+  do {
+    key = Array.from({ length: 7 }, () => alphabet[randomInt(alphabet.length)]).join("");
+  } while (exists.get(key));
+  return key;
+}
+
+export function sitePath(site) {
+  return `/_/sites/${site.siteKey}/${site.slug}`;
+}
 
 function siteName(filename) {
   const stem = filename.replace(/\.html?$/i, "");
@@ -12,13 +27,13 @@ function siteName(filename) {
 }
 
 const siteFields = `
-  s.id, s.slug, s.file_id AS fileId, f.filename, s.is_public AS isPublic,
+  s.id, s.slug, s.site_key AS siteKey, s.file_id AS fileId, f.filename, s.is_public AS isPublic,
   s.created_at AS createdAt, s.total_visits AS totalVisits,
   (SELECT COUNT(*) FROM site_visitors WHERE site_id = s.id) AS uniqueVisitors
 `;
 
 function details(row) {
-  return { ...row, isPublic: Boolean(row.isPublic) };
+  return { ...row, path: sitePath(row), isPublic: Boolean(row.isPublic) };
 }
 
 export function createSiteUtils({ db }) {
@@ -33,13 +48,13 @@ export function createSiteUtils({ db }) {
         .map(details);
     },
 
-    getSiteBySlug(slug) {
+    getSiteByKey(key) {
       return db
         .query(
-          `SELECT s.id, s.slug, s.is_public, f.user_id, f.stored_filename
-        FROM sites s JOIN files f ON f.id = s.file_id WHERE s.slug = ?`
+          `SELECT s.id, s.slug, s.site_key AS siteKey, s.is_public, f.user_id
+        FROM sites s JOIN files f ON f.id = s.file_id WHERE s.site_key = ?`
         )
-        .get(slug);
+        .get(key);
     },
 
     createSite(file) {
@@ -52,15 +67,15 @@ export function createSiteUtils({ db }) {
             return { site: details(existing), created: false };
           }
           let slug = siteName(file.filename);
-          while (this.getSiteBySlug(slug)) {
+          while (db.query("SELECT 1 FROM sites WHERE slug = ?").get(slug)) {
             slug = "site-" + randomBytes(6).toString("hex");
           }
           const inserted = db
             .query(
-              `INSERT INTO sites (file_id, slug, created_at)
-          SELECT id, ?, ? FROM files WHERE id = ? AND user_id = ?`
+              `INSERT INTO sites (file_id, slug, site_key, created_at)
+          SELECT id, ?, ?, ? FROM files WHERE id = ? AND user_id = ?`
             )
-            .run(slug, Date.now(), file.id, file.user_id);
+            .run(slug, newSiteKey(db), Date.now(), file.id, file.user_id);
           if (!inserted.changes) {
             return null;
           }

@@ -1,11 +1,10 @@
 import { Hono } from "hono";
 import { html } from "hono/html";
 import { getCookie, setCookie } from "hono/cookie";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { dbUtils } from "../lib/db.js";
-import { FILE_CONFIG } from "../lib/fileUtils.js";
+import { checkStoredHtml, isHtmlFile } from "../lib/siteHtml.js";
 import { AUTH } from "../lib/constants.js";
 import { ensureSession } from "../middleware/auth.js";
 
@@ -26,12 +25,12 @@ sitesRouter.post("/", async (c) => {
   if (!file) {
     return c.json({ error: "File not found" }, 404);
   }
-  const mime = file.mime_type?.split(";")[0].trim().toLowerCase();
-  if (mime?.startsWith("image/") || (mime !== "text/html" && !/\.html?$/i.test(file.filename))) {
+  if (!isHtmlFile(file.filename, file.mime_type)) {
     return c.json({ error: "Only HTML files can be published." }, 400);
   }
-  if (!(await Bun.file(path.join(FILE_CONFIG.UPLOAD_DIR, file.stored_filename)).exists())) {
-    return c.json({ error: "File not found" }, 404);
+  const { check, missing } = await checkStoredHtml(file);
+  if (!check.passed) {
+    return c.json({ error: check.reason }, missing ? 404 : 422);
   }
   const result = dbUtils.createSite(file);
   if (!result) {
@@ -42,6 +41,16 @@ sitesRouter.post("/", async (c) => {
 
 sitesRouter.patch("/:id", async (c) => {
   const { isPublic } = z.object({ isPublic: z.boolean() }).parse(await c.req.json());
+  if (isPublic) {
+    const file = dbUtils.getSiteFile(c.req.param("id"), c.get("user").id);
+    if (!file) {
+      return c.json({ error: "Site not found" }, 404);
+    }
+    const { check, missing } = await checkStoredHtml(file);
+    if (!check.passed) {
+      return c.json({ error: check.reason }, missing ? 404 : 422);
+    }
+  }
   if (!dbUtils.setSiteVisibility(c.req.param("id"), c.get("user").id, isPublic)) {
     return c.json({ error: "Site not found" }, 404);
   }
@@ -74,27 +83,23 @@ function countVisit(c, siteId, isOwner) {
   return dbUtils.recordSiteVisit(siteId, visitor, isOwner);
 }
 
-hostedSitesRouter.get("/:slug", async (c) => {
+hostedSitesRouter.get("/:key/:slug", async (c) => {
   c.header("Cache-Control", "private, no-store");
-  const site = dbUtils.getSiteBySlug(c.req.param("slug"));
-  if (!site) {
+  const site = dbUtils.getSiteByKey(c.req.param("key"));
+  if (!site || site.slug !== c.req.param("slug")) {
     return c.text("Site not found", 404);
   }
   const isOwner = dbUtils.hasSiteSession(getCookie(c, AUTH.SITE_SESSION_COOKIE), site.user_id);
   if (!site.is_public && !isOwner) {
-    return c.redirect("/login?site=" + encodeURIComponent(site.slug));
+    return c.redirect("/login/sites?s=" + site.siteKey);
   }
 
-  const file = Bun.file(path.join(FILE_CONFIG.UPLOAD_DIR, site.stored_filename));
-  let content;
-  try {
-    content = await file.text();
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      return c.text("Site not found", 404);
-    }
-    throw error;
+  const file = dbUtils.getSiteFile(site.id, site.user_id);
+  const { check, bytes } = await checkStoredHtml(file);
+  if (!check.passed) {
+    return c.text("Site not found", 404);
   }
+  const content = new TextDecoder().decode(bytes);
 
   if (!countVisit(c, site.id, isOwner)) {
     return c.text("Site not found", 404);
@@ -129,3 +134,5 @@ hostedSitesRouter.get("/:slug", async (c) => {
       </html>`
   );
 });
+
+hostedSitesRouter.get("*", (c) => c.text("Site not found", 404));

@@ -6,10 +6,10 @@ import { toast } from "sonner";
 
 const links = [
   { to: "/admin", label: "Admin Panel", icon: Shield, adminOnly: true },
-  { to: "/settings", label: "Settings", icon: Settings },
-  { to: "/import", label: "Import Chats", icon: Download },
   { to: "/gallery", label: "File Storage", icon: FolderOpen },
   { to: "/sites", label: "Sites", icon: LayoutGrid },
+  { to: "/settings", label: "Settings", icon: Settings },
+  { to: "/import", label: "Import Chats", icon: Download },
 ];
 
 export const isUserMenuPath = (path) => links.some(({ to }) => to === path);

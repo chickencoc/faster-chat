@@ -22,7 +22,7 @@ const iconStyle =
   "text-theme-text-muted hover:bg-theme-surface-strong hover:text-theme-text cursor-pointer rounded-md p-2 transition-colors";
 
 function SiteRow({ site, onChange, pending }) {
-  const url = "/_/sites/" + site.slug;
+  const url = site.path;
   const Icon = site.isPublic ? Globe : LockKeyhole;
 
   async function copyLink() {

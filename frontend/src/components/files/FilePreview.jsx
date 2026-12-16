@@ -66,7 +66,7 @@ function DocumentContents({ file, kind }) {
       </p>
     );
   }
-  if (kind === "html") {
+  if (kind === "html" && file.siteCheck?.passed !== false) {
     return <HtmlFrame html={data} />;
   }
   return (

@@ -4,6 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import GalleryView from "@/components/gallery/GalleryView";
 
 const fetchMock = vi.fn();
+const uploadMock = vi.fn();
+
+vi.mock("@/lib/filesClient", () => ({
+  uploadFile: (...args) => uploadMock(...args),
+}));
 
 vi.mock("@/lib/api", () => ({
   API_BASE: "",
@@ -80,6 +85,7 @@ function renderWithClient(ui) {
 describe("GalleryView", () => {
   beforeEach(() => {
     fetchMock.mockReset();
+    uploadMock.mockReset();
     capturedNavigate = null;
     fetchMock.mockImplementation(async (endpoint) => {
       if (endpoint === "/api/files") {
@@ -201,7 +207,13 @@ describe("GalleryView", () => {
   });
 
   test("creates a site only for HTML and locks the linked file until site removal", async () => {
-    const doc = { id: "html-1", filename: "page.html", mimeType: "text/html", size: 20 };
+    const doc = {
+      id: "html-1",
+      filename: "page.html",
+      mimeType: "text/html",
+      size: 20,
+      siteCheck: { passed: true },
+    };
     const site = { slug: "page", isPublic: false };
     let linked = false;
     fetchMock.mockImplementation(async (url) => {
@@ -233,6 +245,59 @@ describe("GalleryView", () => {
     fireEvent.click(manage);
     expect(capturedNavigate).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/sites")).toHaveLength(1);
+  });
+
+  test("HTML tab only shows HTML, and unverified or blocked files cannot be published", async () => {
+    const html = { mimeType: "text/html", size: 24 };
+    fetchMock.mockResolvedValue({
+      files: [
+        ...galleryImages,
+        { ...html, id: "old", filename: "old.htm" },
+        {
+          ...html,
+          id: "blocked",
+          filename: "blocked.html",
+          siteCheck: { passed: false, reason: "위험한 코드" },
+        },
+        { id: "txt", filename: "text.txt", mimeType: "text/plain", size: 3 },
+      ],
+    });
+    renderWithClient(<GalleryView />);
+    await screen.findByText("text.txt");
+    fireEvent.click(screen.getByRole("button", { name: "HTML" }));
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.getByText(/위험한 코드/)).toBeTruthy();
+    for (const action of screen.getAllByRole("button", { name: "Sites로 website 만들기" })) {
+      expect(action.disabled).toBe(true);
+    }
+  });
+
+  test("prompts for a new name before uploading duplicates and keeps the original extension", async () => {
+    const doc = { id: "html-1", filename: "report.HTML", mimeType: "text/html", size: 13 };
+    fetchMock.mockResolvedValue({ files: [...galleryImages, doc] });
+    uploadMock.mockResolvedValue({ id: "html-2", siteCheck: { passed: true } });
+    renderWithClient(<GalleryView />);
+    await screen.findByText(doc.filename);
+    const file = new File(["<h1>Hi</h1>"], "report.html", { type: "text/html" });
+    const el = screen.getByLabelText("Select HTML file");
+    fireEvent.input(el, { target: { files: [file] } });
+    const input = await screen.findByLabelText("파일명");
+    const submit = screen.getByRole("button", { name: "업로드" });
+    for (const value of ["report", "이름", "name!", "test/file"]) {
+      fireEvent.input(input, { target: { value } });
+      expect(submit.disabled).toBe(true);
+    }
+    expect(uploadMock).not.toHaveBeenCalled();
+    fireEvent.input(input, { target: { value: "Report.v2_a-3" } });
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(uploadMock).toHaveBeenCalledWith(file, {
+        source: "file-storage",
+        stem: "Report.v2_a-3",
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "HTML" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   test("confirms deletion, keeps the file after a failed delete and removes it on success", async () => {

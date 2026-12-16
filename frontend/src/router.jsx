@@ -96,10 +96,22 @@ const rootRoute = createRootRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
+  component: () => (
+    <Suspense fallback={<LoadingSpinner />}>
+      <Login />
+    </Suspense>
+  ),
+});
+
+const siteLoginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login/sites",
   component: () => {
     const search = useLocation({ select: (location) => location.searchStr });
-    const name = new URLSearchParams(search).get("site");
-    const site = name && /^[a-z0-9][a-z0-9._-]{0,89}$/i.test(name) ? name : undefined;
+    const site = new URLSearchParams(search).get("s");
+    if (!site || !/^[a-zA-Z0-9]{7}$/.test(site)) {
+      return <div className="text-theme-text p-6">Site not found</div>;
+    }
     return (
       <Suspense fallback={<LoadingSpinner />}>
         <Login site={site} />
@@ -219,6 +231,7 @@ const sitesRoute = createRoute({
 // Route Tree
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  siteLoginRoute,
   inviteRoute,
   protectedRoute.addChildren([
     indexRoute,

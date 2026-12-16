@@ -128,6 +128,7 @@ export const FILE_CATEGORY_DEFINITIONS = {
 };
 
 export const UNSAFE_INLINE_EXTENSIONS = ["html", "htm", "svg", "js", "mjs", "cjs", "xml"];
+export const HTML_FILENAME_STEM = /^(?=.*[a-zA-Z0-9])[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,249}$/;
 export const UNSAFE_INLINE_MIME_TYPES = [
   "text/html",
   "image/svg+xml",

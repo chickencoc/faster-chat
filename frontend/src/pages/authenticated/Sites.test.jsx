@@ -16,6 +16,7 @@ describe("Sites", () => {
       id: 2,
       filename: "sample.html",
       slug: "sample",
+      path: "/_/sites/aB12cD3/sample",
       isPublic: false,
       uniqueVisitors: 3,
       totalVisits: 6,
@@ -38,7 +39,7 @@ describe("Sites", () => {
     );
     const row = await screen.findByRole("article");
     const link = within(row).getByRole("link", { name: "브라우저에서 열기" });
-    expect(link.getAttribute("href")).toBe("/_/sites/sample");
+    expect(link.getAttribute("href")).toBe("/_/sites/aB12cD3/sample");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(within(row).getByText("순 방문 수").nextElementSibling.textContent).toBe("3");
     expect(within(row).getByText("개별 방문 수").nextElementSibling.textContent).toBe("6");

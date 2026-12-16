@@ -34,10 +34,6 @@ export const chatsClient = {
     return chatsFetch("/suggestions/issues");
   },
 
-  getPersonalSuggestion() {
-    return chatsFetch("/suggestions/personal", { method: "POST" });
-  },
-
   async getChats() {
     const data = await chatsFetch("");
     return data.chats;

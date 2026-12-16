@@ -3,6 +3,7 @@ import { DB_CONSTANTS } from "@faster-chat/shared";
 import { z } from "zod";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { dbUtils } from "../lib/db.js";
+import { sitePath } from "../lib/db/sites.js";
 import { hashPassword, verifyPassword } from "../lib/security.js";
 import { HTTP_STATUS } from "../lib/httpStatus.js";
 import { RATE_LIMIT, AUTH } from "../lib/constants.js";
@@ -29,7 +30,10 @@ const RegisterSchema = z.object({
 const LoginSchema = z.object({
   username: z.string(),
   password: z.string(),
-  site: z.string().min(1).max(120).optional(),
+  site: z
+    .string()
+    .regex(/^[a-zA-Z0-9]{7}$/)
+    .optional(),
 });
 
 export function _resetRateLimits() {
@@ -187,7 +191,7 @@ authRouter.post("/login", async (c) => {
   }
 
   if (site) {
-    const published = dbUtils.getSiteBySlug(site);
+    const published = dbUtils.getSiteByKey(site);
     if (published?.user_id !== user.id) {
       return c.json(
         { error: "Only the publisher can access this private site." },
@@ -202,7 +206,7 @@ authRouter.post("/login", async (c) => {
       maxAge: AUTH.SITE_SESSION_SECONDS,
       expires: new Date(expiresAt),
     });
-    return c.json({ session: { expiresAt } });
+    return c.json({ session: { expiresAt }, sitePath: sitePath(published) });
   }
   dbUtils.createAuditLog(user.id, "login", "user", String(user.id), null, ip);
 

@@ -4,7 +4,12 @@ import { rmSync } from "fs";
 import { mkdir, rename, writeFile } from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
-import { FILE_CATEGORIES, formatFileSize } from "@faster-chat/shared";
+import {
+  FILE_CATEGORIES,
+  FILE_CONSTANTS,
+  HTML_FILENAME_STEM,
+  formatFileSize,
+} from "@faster-chat/shared";
 import db, { dbUtils } from "../lib/db.js";
 import { ensureSession } from "../middleware/auth.js";
 import { createRateLimiter } from "../middleware/rateLimiter.js";
@@ -21,6 +26,7 @@ import {
 } from "../lib/fileUtils.js";
 import { validateImageDimensions } from "../lib/imageValidation.js";
 import { validatePdf } from "../lib/pdfValidation.js";
+import { checkStoredHtml, isHtmlFile, scanHtml } from "../lib/siteHtml.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -49,10 +55,36 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
     return c.json({ error: "No file provided" }, HTTP_STATUS.BAD_REQUEST);
   }
 
+  const storageUpload = formData.get("source") === "file-storage";
+  let filename = file.name;
+  if (storageUpload) {
+    const extension = filename.match(/\.html?$/i)?.[0];
+    if (
+      !extension ||
+      filename.length === extension.length ||
+      filename.length > FILE_CONSTANTS.MAX_FILENAME_LENGTH ||
+      /[/\\\p{Cc}]/u.test(filename)
+    ) {
+      return c.json({ error: "HTML 파일(.html, .htm)을 선택해주세요." }, 400);
+    }
+    const stem = formData.get("stem");
+    if (stem !== null) {
+      if (typeof stem !== "string" || !HTML_FILENAME_STEM.test(stem)) {
+        return c.json(
+          { error: "파일명에는 영문, 숫자, 하이픈, 밑줄, 마침표만 사용할 수 있습니다." },
+          400
+        );
+      }
+      filename = stem + extension;
+    }
+    if (dbUtils.hasFilename(user.id, filename)) {
+      return c.json({ error: "같은 이름의 파일이 있습니다. 다른 파일명을 입력해주세요." }, 409);
+    }
+  }
   const validation = validateFile({
     mimeType: file.type,
     size: file.size,
-    filename: file.name,
+    filename,
   });
   if (!validation.valid) {
     return c.json({ error: validation.error }, HTTP_STATUS.BAD_REQUEST);
@@ -94,7 +126,7 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
   // Calculate file hash — it is the storage identity: identical bytes share one object on disk
   const fileHash = calculateFileHash(buffer);
 
-  const existing = dbUtils.getFileByUserIdAndHash(user.id, fileHash);
+  const existing = !storageUpload && dbUtils.getFileByUserIdAndHash(user.id, fileHash);
   if (existing) {
     if (isLongMessage && !existing.meta?.isLongMessage) {
       dbUtils.updateFileMetadata(existing.id, { ...existing.meta, isLongMessage: true });
@@ -111,6 +143,10 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
     });
   }
 
+  const siteCheck = isHtmlFile(filename, file.type)
+    ? scanHtml(buffer, filename, file.type, fileHash)
+    : undefined;
+
   // Ensure upload directory exists
   await ensureUploadDirectory();
 
@@ -126,25 +162,39 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
   // Save file metadata to database
   const relativePath = path.join("server/data/uploads", storedFilename);
   try {
-    dbUtils.createFile(
-      fileId,
-      user.id,
-      file.name,
-      storedFilename,
-      relativePath,
-      file.type,
-      file.size,
-      fileHash,
-      {
-        originalName: file.name,
-        originalMimeType: classification?.originalMimeType ?? file.type,
-        attachmentCategory: classification?.category ?? null,
-        downloadPolicy: classification?.downloadPolicy ?? null,
-        ...(isLongMessage && { isLongMessage: true }),
-        ...(imageDimensions || {}),
-        uploadedAt: Date.now(),
+    const saved = db
+      .transaction(() => {
+        if (storageUpload && dbUtils.hasFilename(user.id, filename)) {
+          return false;
+        }
+        return dbUtils.createFile(
+          fileId,
+          user.id,
+          filename,
+          storedFilename,
+          relativePath,
+          file.type,
+          file.size,
+          fileHash,
+          {
+            originalName: filename,
+            siteCheck,
+            originalMimeType: classification?.originalMimeType ?? file.type,
+            attachmentCategory: classification?.category ?? null,
+            downloadPolicy: classification?.downloadPolicy ?? null,
+            ...(isLongMessage && { isLongMessage: true }),
+            ...imageDimensions,
+            uploadedAt: Date.now(),
+          }
+        );
+      })
+      .immediate();
+    if (!saved) {
+      if (dbUtils.getFileCountByPath(relativePath) === 0) {
+        await deleteFileFromDisk(filePath);
       }
-    );
+      return c.json({ error: "같은 이름의 파일이 있습니다. 다른 파일명을 입력해주세요." }, 409);
+    }
   } catch (err) {
     if (dbUtils.getFileCountByPath(relativePath) === 0) {
       await deleteFileFromDisk(filePath);
@@ -154,7 +204,8 @@ filesRouter.post("/", createRateLimiter(ENDPOINT_RATE_LIMITS.FILE_UPLOAD), async
 
   return c.json({
     id: fileId,
-    filename: file.name,
+    filename,
+    siteCheck,
     size: file.size,
     sizeFormatted: formatFileSize(file.size),
     mimeType: file.type,
@@ -299,6 +350,12 @@ filesRouter.get("/", async (c) => {
   const user = c.get("user");
 
   const files = dbUtils.getFilesByUserId(user.id);
+  for (const file of files) {
+    if (isHtmlFile(file.filename, file.mime_type)) {
+      const { check } = await checkStoredHtml(file, { listing: true });
+      file.siteCheck = { passed: check.passed, reason: check.reason };
+    }
+  }
 
   // Format response
   const formattedFiles = files.map((file) => ({
@@ -312,6 +369,7 @@ filesRouter.get("/", async (c) => {
     isGenerated: file.meta?.type === "generated" || file.meta?.type === "generated-document",
     isLongMessage: !!file.meta?.isLongMessage,
     siteSlug: file.site_slug,
+    siteCheck: file.siteCheck,
     chatId: file.meta?.chatId ?? null,
     prompt: file.meta?.prompt ?? null,
     model: file.meta?.model ?? null,

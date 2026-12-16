@@ -23,6 +23,7 @@ import { fileContentUrl, previewKind } from "@/lib/filePreview";
 import FilePreview from "@/components/files/FilePreview";
 import Modal from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
+import HtmlUpload from "./HtmlUpload";
 
 const ACTION_BUTTON =
   "text-theme-text-muted hover:text-theme-text hover:bg-theme-surface-strong/60 cursor-pointer rounded-md p-2 transition-colors";
@@ -39,6 +40,7 @@ function FileCard({ file, onFavorite, onPreview, onDelete, onSite, creating }) {
   const model = file.modelDisplayName || file.model;
   const previewLabel = `Preview ${file.filename}`;
   const siteLabel = file.siteSlug ? "Sites에서 관리" : "Sites로 website 만들기";
+  const blocked = !file.siteSlug && file.siteCheck?.passed !== true;
 
   return (
     <article className="bg-theme-canvas-alt border-theme-border hover:border-theme-surface-strong group flex min-w-0 flex-col overflow-hidden rounded-xl border transition-colors">
@@ -81,10 +83,12 @@ function FileCard({ file, onFavorite, onPreview, onDelete, onSite, creating }) {
           <button
             type="button"
             onClick={onSite}
-            disabled={creating}
-            title={siteLabel}
+            disabled={creating || blocked}
+            title={
+              blocked ? file.siteCheck?.reason || "보안 검사 결과를 확인할 수 없습니다." : siteLabel
+            }
             aria-label={siteLabel}
-            className={`${CORNER_BUTTON} right-2 ${file.siteSlug ? "text-theme-primary" : "text-theme-text-muted hover:text-theme-text"}`}>
+            className={`${CORNER_BUTTON} right-2 disabled:cursor-not-allowed disabled:opacity-40 ${file.siteSlug ? "text-theme-primary" : "text-theme-text-muted hover:text-theme-text"}`}>
             <Globe size={16} />
           </button>
         )}
@@ -112,6 +116,11 @@ function FileCard({ file, onFavorite, onPreview, onDelete, onSite, creating }) {
             {file.filename}
           </p>
         </div>
+        {kind === "html" && file.siteCheck?.passed === false && (
+          <p className="text-theme-red text-xs leading-relaxed break-keep">
+            게시 불가 · {file.siteCheck.reason}
+          </p>
+        )}
         {file.prompt && (
           <p
             className="text-theme-text-muted line-clamp-2 text-xs wrap-anywhere"
@@ -169,7 +178,8 @@ function FileCard({ file, onFavorite, onPreview, onDelete, onSite, creating }) {
 }
 
 export default function GalleryView() {
-  const { files, isLoading, error, toggleFavorite, deletion, createSite } = useFileStorage();
+  const { files, isLoading, error, toggleFavorite, deletion, createSite, uploadHtml } =
+    useFileStorage();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState("ALL");
@@ -179,10 +189,15 @@ export default function GalleryView() {
   const [publishId, setPublishId] = useState(null);
   const preview = files.find((file) => file.id === previewId);
   const target = files.find((file) => file.id === deleteId);
-  const publishFile = files.find((file) => file.id === publishId && !file.siteSlug);
+  const publishFile = files.find(
+    (file) => file.id === publishId && !file.siteSlug && file.siteCheck?.passed
+  );
   const filtered = files.filter((file) => {
     if (favoritesOnly && !file.isFavorite) {
       return false;
+    }
+    if (tab === "HTML") {
+      return previewKind(file) === "html";
     }
     return tab === "ALL" || (tab === "Image") === (previewKind(file) === "image");
   });
@@ -195,6 +210,12 @@ export default function GalleryView() {
   function closeDelete() {
     setDeleteId(null);
     deletion.reset();
+  }
+
+  function showUploadedHtml() {
+    setTab("HTML");
+    setSearch("");
+    setFavoritesOnly(false);
   }
 
   function publishSite() {
@@ -225,7 +246,8 @@ export default function GalleryView() {
             </button>
             <h1 className="text-theme-text text-2xl font-semibold">File Storage</h1>
           </div>
-          <div className="flex w-full items-center gap-2 sm:w-auto">
+          <HtmlUpload files={files} upload={uploadHtml} onUploaded={showUploadedHtml} />
+          <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
             <div className="relative min-w-0 flex-1">
               <Search
                 size={15}
@@ -254,14 +276,14 @@ export default function GalleryView() {
             </button>
           </div>
         </div>
-        <div role="group" aria-label="File type" className="mt-3 flex gap-2">
-          {["ALL", "File", "Image"].map((type) => (
+        <div role="group" aria-label="File type" className="mt-3 flex gap-1 sm:gap-2">
+          {["ALL", "File", "Image", "HTML"].map((type) => (
             <button
               key={type}
               type="button"
               aria-pressed={tab === type}
               onClick={() => setTab(type)}
-              className={`cursor-pointer border-b-2 px-4 py-3 text-sm font-medium transition-colors ${tab === type ? "border-theme-primary text-theme-primary" : "text-theme-text-muted hover:text-theme-text border-transparent"}`}>
+              className={`cursor-pointer border-b-2 px-3 py-3 text-sm font-medium transition-colors sm:px-4 ${tab === type ? "border-theme-primary text-theme-primary" : "text-theme-text-muted hover:text-theme-text border-transparent"}`}>
               {type}
             </button>
           ))}

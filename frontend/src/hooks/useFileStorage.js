@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
+import { uploadFile } from "@/lib/filesClient";
 import { useAuthState } from "@/state/useAuthState";
 import { chatKeys, galleryKeys, siteKeys } from "./queryKeys";
 
@@ -38,6 +39,16 @@ export function useFileStorage() {
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
 
+  const uploadHtml = useMutation({
+    mutationFn: ({ file, stem }) => uploadFile(file, { source: "file-storage", stem }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    onError: (error) => {
+      if (error.status === 409) {
+        queryClient.invalidateQueries({ queryKey });
+      }
+    },
+  });
+
   const createSite = useMutation({
     mutationFn: (fileId) =>
       apiFetch("/api/sites", { method: "POST", body: JSON.stringify({ fileId }) }),
@@ -45,6 +56,7 @@ export function useFileStorage() {
       queryClient.invalidateQueries({ queryKey });
       queryClient.invalidateQueries({ queryKey: siteKeys.list(userId) });
     },
+    onError: () => queryClient.invalidateQueries({ queryKey }),
   });
 
   const deletion = useMutation({
@@ -72,6 +84,7 @@ export function useFileStorage() {
     error,
     toggleFavorite: favorite.mutate,
     deletion,
+    uploadHtml,
     createSite,
   };
 }

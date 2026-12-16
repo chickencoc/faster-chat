@@ -19,6 +19,8 @@ import { migration as backfillWebSearchDates } from "./018_backfill_web_search_d
 import { migration as chatSuggestions } from "./019_chat_suggestions.js";
 import { migration as sites } from "./020_sites.js";
 import { migration as siteSessions } from "./021_site_sessions.js";
+import { migration as sharedSuggestions } from "./022_shared_suggestions.js";
+import { migration as siteKeys } from "./023_site_keys.js";
 
 export const migrations = [
   initialSchema,
@@ -42,4 +44,6 @@ export const migrations = [
   chatSuggestions,
   sites,
   siteSessions,
+  sharedSuggestions,
+  siteKeys,
 ];

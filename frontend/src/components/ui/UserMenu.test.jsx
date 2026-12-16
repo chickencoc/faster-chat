@@ -11,7 +11,13 @@ test("the account sidebar highlights the current page and separates sign out", (
   const close = vi.fn();
   auth.user.role = "member";
   render(<UserMenuItems pathname="/sites" onSelect={close} />);
-  expect(screen.queryByText("Admin Panel")).toBeNull();
+  expect(screen.getAllByRole("button").map((item) => item.textContent)).toEqual([
+    "File Storage",
+    "Sites",
+    "Settings",
+    "Import Chats",
+    "Sign Out",
+  ]);
   expect(screen.getByRole("button", { current: "page" }).textContent).toBe("Sites");
   fireEvent.click(screen.getByRole("button", { name: "File Storage" }));
   expect(close).toHaveBeenCalledOnce();

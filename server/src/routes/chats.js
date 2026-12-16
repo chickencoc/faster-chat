@@ -23,11 +23,7 @@ import { createWebSearchTool } from "../lib/tools/webSearch.js";
 import { createFetchUrlTool } from "../lib/tools/fetchUrl.js";
 import { decryptApiKey } from "../lib/encryption.js";
 import { getModelInstance } from "../lib/providerFactory.js";
-import {
-  getIssueSuggestions,
-  getPersonalSuggestion,
-  timeUntilIssueRefresh,
-} from "../lib/chatSuggestions.js";
+import { getIssueSuggestions, timeUntilIssueRefresh } from "../lib/chatSuggestions.js";
 import { createOpenAIToolUsageTracker } from "../lib/openAIToolUsage.js";
 import {
   createOpenAIDebug,
@@ -260,15 +256,6 @@ chatsRouter.get("/suggestions/issues", async (c) => {
   c.header("Cache-Control", "no-store");
   return c.json({ topics: await getIssueSuggestions(), refreshInMs: timeUntilIssueRefresh() });
 });
-
-chatsRouter.post(
-  "/suggestions/personal",
-  createRateLimiter(ENDPOINT_RATE_LIMITS.COMPLETION),
-  async (c) => {
-    c.header("Cache-Control", "no-store");
-    return c.json({ suggestion: await getPersonalSuggestion(c.get("user").id) });
-  }
-);
 
 chatsRouter.use("/:chatId", loadChat);
 chatsRouter.use("/:chatId/*", loadChat);
