@@ -1,77 +1,8 @@
 @layer components {
   .site-space {
     background:
-      radial-gradient(ellipse at 17% 64%, #2b66a68a, transparent 49%),
-      radial-gradient(ellipse at 86% 24%, #6c3c9d8c, transparent 42%),
-      linear-gradient(155deg, #020617 16%, #17245b 46%, #111338 65%, #030711 93%);
-  }
-
-  .site-star:nth-child(4n) {
-    background: #c6ddff;
-    box-shadow: 0 0 6px #a3caff;
-  }
-
-  @media (width < 640px) {
-    .site-star:nth-child(n + 85) {
-      display: none;
-    }
-  }
-
-  .site-planet {
-    position: absolute;
-    inset: 74% -35% auto;
-    height: 118%;
-    overflow: hidden;
-    border-radius: 50%;
-    background: radial-gradient(ellipse at 52% 0, #173872, #03091c 31%, #01030a 62%);
-    box-shadow:
-      0 -3px 6px #c7efff,
-      0 -12px 45px #60adff,
-      0 -36px 100px #655df488;
-    transform: rotate(-7deg);
-  }
-
-  .site-planet svg {
-    mask-image: radial-gradient(ellipse 55% 38% at 52% 0, #0008, #0003 44%, transparent);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .site-star {
-      animation-name: star-drift;
-      animation-timing-function: ease-in-out;
-      animation-iteration-count: infinite;
-    }
-
-    .site-planet image {
-      transform-origin: center;
-      animation: planet-spin 240s linear infinite;
-    }
-  }
-
-  @keyframes star-drift {
-    0%,
-    100% {
-      transform: translate3d(0, 0, 0);
-      opacity: 0.75;
-    }
-    26% {
-      transform: translate3d(var(--drift-x), calc(-1 * var(--drift-y)), 0);
-      opacity: 0.45;
-    }
-    57% {
-      transform: translate3d(var(--drift-y), var(--drift-x), 0);
-      opacity: 1;
-    }
-    81% {
-      transform: translate3d(calc(-0.6 * var(--drift-x)), var(--drift-y), 0);
-      opacity: 0.6;
-    }
-  }
-
-  @keyframes planet-spin {
-    to {
-      transform: rotate(-1turn);
-    }
+      radial-gradient(ellipse at 50% 0%, #02060c, transparent 70%),
+      linear-gradient(#040a11 15%, #06192a 78%, #000);
   }
 
   .chat-header-action {
